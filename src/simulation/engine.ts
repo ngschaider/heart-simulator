@@ -72,6 +72,9 @@
 	  private pingPongFramebuffers: [WebGLFramebuffer, WebGLFramebuffer] | null = null;
 	  private currentIndex: 0 | 1 = 0;
 
+	  // Voxel mask — 1 = inside heart tissue, 0 = outside (same atlas layout as state)
+	  private maskTexture: WebGLTexture | null = null;
+
 	  // Shader programs
 	  private testProgram: WebGLProgram | null = null;
 	  private copyProgram: WebGLProgram | null = null;
@@ -86,6 +89,7 @@
 	  private uAPTime: WebGLUniformLocation | null = null;
 	  private uAPHr: WebGLUniformLocation | null = null;
 	  private uAPGridSize: WebGLUniformLocation | null = null;
+	  private uAPMask: WebGLUniformLocation | null = null;
 
 	  // Uniform locations (projection program)
 	  private uProjState: WebGLUniformLocation | null = null;
@@ -158,8 +162,26 @@
 
 	  private initResources(): void {
 	    this.createPingPongBuffers();
+	    this.createDefaultMask();
 	    this.createShaderPrograms();
 	    this.createGeometry();
+	  }
+
+	  /**
+	   * Create an all-ones mask texture (all voxels active) as the default.
+	   * Replaced when setMask() is called with the actual heart geometry mask.
+	   */
+	  private createDefaultMask(): void {
+	    const gl = this.gl;
+	    const allOnes = new Uint8Array(this.atlasWidth * this.atlasHeight).fill(255);
+	    this.maskTexture = gl.createTexture();
+	    if (!this.maskTexture) throw new Error('Failed to create mask texture');
+	    gl.bindTexture(gl.TEXTURE_2D, this.maskTexture);
+	    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, this.atlasWidth, this.atlasHeight, 0, gl.RED, gl.UNSIGNED_BYTE, allOnes);
+	    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+	    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+	    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+	    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 	  }
 
 	  /**
@@ -248,6 +270,7 @@
 	      this.uAPTime = gl.getUniformLocation(this.alievPanfilovProgram, 'u_time');
 	      this.uAPHr = gl.getUniformLocation(this.alievPanfilovProgram, 'u_hr');
 	      this.uAPGridSize = gl.getUniformLocation(this.alievPanfilovProgram, 'u_gridSize');
+	      this.uAPMask = gl.getUniformLocation(this.alievPanfilovProgram, 'u_mask');
 	    }
 
 	    // Projection program (3D → 2D rendering)
@@ -370,6 +393,33 @@
 	    this.uniforms = { ...this.uniforms, ...uniforms };
 	  }
 
+	  /**
+	   * Upload a voxel mask to the GPU. mask[x + y*g + z*g²] = 1 means inside tissue.
+	   * Converts from flat-array layout to the same 2D atlas layout as the state texture.
+	   */
+	  setMask(mask: Uint8Array): void {
+	    const gl = this.gl;
+	    const g = this.gridResolution;
+	    const w = this.atlasWidth;
+	    const h = this.atlasHeight;
+
+	    const atlasData = new Uint8Array(w * h);
+	    for (let z = 0; z < g; z++) {
+	      const tileX = z % ATLAS_TILES_X;
+	      const tileY = (z / ATLAS_TILES_X) | 0;
+	      for (let y = 0; y < g; y++) {
+	        for (let x = 0; x < g; x++) {
+	          const pixX = x + tileX * g;
+	          const pixY = y + tileY * g;
+	          atlasData[pixX + pixY * w] = mask[x + y * g + z * g * g] ? 255 : 0;
+	        }
+	      }
+	    }
+
+	    gl.bindTexture(gl.TEXTURE_2D, this.maskTexture);
+	    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, w, h, 0, gl.RED, gl.UNSIGNED_BYTE, atlasData);
+	  }
+
 	  // ─── Frame Loop ────────────────────────────────────────────────────
 
 	  /**
@@ -466,6 +516,11 @@
 	      gl.bindTexture(gl.TEXTURE_2D, read);
 	      gl.uniform1i(this.uAPState, 0);
 
+	      // Bind voxel mask texture
+	      gl.activeTexture(gl.TEXTURE1);
+	      gl.bindTexture(gl.TEXTURE_2D, this.maskTexture);
+	      gl.uniform1i(this.uAPMask, 1);
+
 	      gl.bindVertexArray(this.quadVao);
 	      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 	    }
@@ -553,6 +608,11 @@
 	      gl.deleteTexture(this.pingPongTextures[0]);
 	      gl.deleteTexture(this.pingPongTextures[1]);
 	      this.pingPongTextures = null;
+	    }
+
+	    if (this.maskTexture) {
+	      gl.deleteTexture(this.maskTexture);
+	      this.maskTexture = null;
 	    }
 
 	    if (this.pingPongFramebuffers) {

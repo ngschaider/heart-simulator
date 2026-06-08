@@ -2,13 +2,19 @@
  * 3D Heart View Component
  *
  * Slice 6: React Three Fiber canvas with heart.glb + OrbitControls.
+ * Slice 5: Simulation engine runs on a separate canvas; heart.glb is voxelized
+ *          on load and the mask is uploaded to the GPU — waves stay inside tissue.
  * Slice 7 will add excitation coloring from the simulation volume.
  * Slice 8 will add slicing plane rendering.
  */
-import React, { Suspense } from 'react';
+import React, { Suspense, useEffect, useRef } from 'react';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls, useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { SimulationEngine } from '../../simulation/engine';
+import { voxelizeGeometry } from '../../simulation/voxelize';
+import { useSimulatorStore } from '../../store';
 
 function HeartMesh() {
   const { scene } = useGLTF('/heart.glb');
@@ -31,6 +37,59 @@ function HeartMesh() {
 }
 
 export const HeartView: React.FC = () => {
+  const simCanvasRef = useRef<HTMLCanvasElement>(null);
+  const engineRef = useRef<SimulationEngine | null>(null);
+
+  const conductionVelocity = useSimulatorStore((s) => s.simulationParams.conductionVelocity);
+  const refractoryPeriod = useSimulatorStore((s) => s.simulationParams.refractoryPeriod);
+  const heartRate = useSimulatorStore((s) => s.simulationParams.heartRate);
+  const isRunning = useSimulatorStore((s) => s.isRunning);
+
+  // Initialize simulation engine + voxelize heart mesh
+  useEffect(() => {
+    const canvas = simCanvasRef.current;
+    if (!canvas) return;
+
+    // Simulation runs at 128×128 (one output pixel per voxel column)
+    canvas.width = 128;
+    canvas.height = 128;
+
+    const eng = new SimulationEngine({ canvas });
+    engineRef.current = eng;
+    eng.start();
+
+    // Load heart.glb (served from browser cache after R3F preloads it),
+    // voxelize into a 128³ mask, and upload to the GPU.
+    const loader = new GLTFLoader();
+    loader.load('/heart.glb', (gltf) => {
+      let geo: THREE.BufferGeometry | null = null;
+      gltf.scene.traverse((child) => {
+        if (!geo && child instanceof THREE.Mesh) geo = child.geometry;
+      });
+      if (geo && engineRef.current) {
+        engineRef.current.setMask(voxelizeGeometry(geo));
+      }
+    });
+
+    return () => {
+      eng.dispose();
+      engineRef.current = null;
+    };
+  }, []);
+
+  // Forward control panel parameter changes to the simulation engine
+  useEffect(() => {
+    engineRef.current?.setUniforms({ conductionVelocity, refractoryPeriod, heartRate });
+  }, [conductionVelocity, refractoryPeriod, heartRate]);
+
+  // Pause / resume in sync with the store's isRunning flag
+  useEffect(() => {
+    const eng = engineRef.current;
+    if (!eng) return;
+    if (isRunning && !eng.isRunning) eng.start();
+    else if (!isRunning && eng.isRunning) eng.stop();
+  }, [isRunning]);
+
   return (
     <div
       style={{
@@ -39,6 +98,37 @@ export const HeartView: React.FC = () => {
         position: 'relative',
       }}
     >
+      {/* Simulation projection overlay — max-intensity projection of the masked AP volume */}
+      <canvas
+        ref={simCanvasRef}
+        style={{
+          position: 'absolute',
+          bottom: 8,
+          right: 8,
+          width: 200,
+          height: 200,
+          zIndex: 10,
+          border: '1px solid #2a2a4a',
+          imageRendering: 'pixelated',
+          opacity: 0.92,
+        }}
+      />
+      <div
+        style={{
+          position: 'absolute',
+          bottom: 212,
+          right: 8,
+          fontSize: '0.6rem',
+          color: '#444',
+          fontFamily: 'monospace',
+          pointerEvents: 'none',
+          userSelect: 'none',
+          zIndex: 10,
+        }}
+      >
+        simulation projection
+      </div>
+
       <Canvas
         camera={{ position: [0, 0, 2.2], fov: 50, near: 0.01, far: 100 }}
         gl={{ antialias: true }}

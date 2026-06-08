@@ -179,6 +179,7 @@
 	precision highp float;
 
 	uniform sampler2D u_state;
+	uniform sampler2D u_mask;
 	uniform float u_dt;
 	uniform float u_cv;
 	uniform float u_rp;
@@ -231,6 +232,12 @@
 
 	  // Bounds check
 	  if (z >= int(gridSize) || x >= int(gridSize) || y >= int(gridSize)) {
+	    fragColor = vec4(0.0, 0.0, 0.0, 1.0);
+	    return;
+	  }
+
+	  // Mask check: voxels outside heart tissue revert to resting state
+	  if (texture(u_mask, voxelToUV(x, y, z)).r < 0.5) {
 	    fragColor = vec4(0.0, 0.0, 0.0, 1.0);
 	    return;
 	  }
