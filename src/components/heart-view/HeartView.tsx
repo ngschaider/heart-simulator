@@ -5,9 +5,9 @@
  * Slice 5: Simulation engine runs on a separate canvas; heart.glb is voxelized
  *          on load and the mask is uploaded to the GPU — waves stay inside tissue.
  * Slice 7: Excitation coloring — vertex colors driven by the simulation projection.
- * Slice 8 will add slicing plane rendering.
+ * Slice 8: Semi-transparent slicing plane with live excitation cross-section texture.
  */
-import React, { Suspense, useEffect, useRef } from 'react';
+import React, { Suspense, useEffect, useMemo, useRef } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
 import { OrbitControls, useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
@@ -15,6 +15,8 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { SimulationEngine } from '../../simulation/engine';
 import { voxelizeGeometry } from '../../simulation/voxelize';
 import { useSimulatorStore } from '../../store';
+
+type BboxInfo = { min: THREE.Vector3; range: THREE.Vector3 };
 
 const GRID_SIZE = 128;
 const PADDING = 8;
@@ -29,8 +31,10 @@ const ACTIVE_SIZE = GRID_SIZE - 2 * PADDING; // 112
  */
 function HeartMesh({
   engineRef,
+  bboxRef,
 }: {
   engineRef: React.RefObject<SimulationEngine | null>;
+  bboxRef: React.RefObject<BboxInfo | null>;
 }) {
   const { scene } = useGLTF('/heart.glb');
 
@@ -56,6 +60,12 @@ function HeartMesh({
     const bbox = geo.boundingBox!;
     const rangeX = bbox.max.x - bbox.min.x || 1;
     const rangeY = bbox.max.y - bbox.min.y || 1;
+
+    // Publish bbox so SlicingPlane can convert world→voxel coords
+    bboxRef.current = {
+      min: bbox.min.clone(),
+      range: new THREE.Vector3(rangeX, rangeY, bbox.max.z - bbox.min.z),
+    };
 
     const pos = geo.attributes.position as THREE.BufferAttribute;
     const count = pos.count;
@@ -112,9 +122,92 @@ function HeartMesh({
   return <primitive object={scene} />;
 }
 
+/**
+ * Slicing plane with a live excitation cross-section texture.
+ *
+ * Every 4 R3F frames: calls engine.renderSlice() to run the GPU slice shader,
+ * reads back the 128×128 RGBA result, flips Y for canvas convention, and
+ * uploads to a CanvasTexture displayed on a semi-transparent PlaneGeometry.
+ */
+function SlicingPlane({
+  engineRef,
+  bboxRef,
+}: {
+  engineRef: React.RefObject<SimulationEngine | null>;
+  bboxRef: React.RefObject<BboxInfo | null>;
+}) {
+  const slicingPlane = useSimulatorStore((s) => s.slicingPlane);
+  const sliceBuffer = useRef(new Uint8Array(128 * 128 * 4));
+  const frameRef = useRef(0);
+
+  const canvas = useMemo(() => {
+    const c = document.createElement('canvas');
+    c.width = 128;
+    c.height = 128;
+    return c;
+  }, []);
+
+  const texture = useMemo(() => new THREE.CanvasTexture(canvas), [canvas]);
+
+  // Quaternion that rotates the default Z-facing plane to match the slice normal
+  const quaternion = useMemo(() => {
+    const n = new THREE.Vector3(...slicingPlane.normal);
+    if (n.lengthSq() < 0.001) return new THREE.Quaternion();
+    return new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), n.normalize());
+  }, [slicingPlane.normal]);
+
+  useFrame(() => {
+    frameRef.current++;
+    if (frameRef.current % 4 !== 0) return;
+
+    const eng = engineRef.current;
+    const bbox = bboxRef.current;
+    if (!eng || !bbox) return;
+
+    const { point, normal } = slicingPlane;
+    eng.renderSlice(
+      point,
+      normal,
+      [bbox.min.x, bbox.min.y, bbox.min.z],
+      [bbox.range.x, bbox.range.y, bbox.range.z],
+    );
+    eng.readSliceInto(sliceBuffer.current);
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const imageData = ctx.createImageData(128, 128);
+    // Flip Y: WebGL y=0 is bottom, canvas y=0 is top
+    for (let y = 0; y < 128; y++) {
+      for (let x = 0; x < 128; x++) {
+        const src = ((127 - y) * 128 + x) * 4;
+        const dst = (y * 128 + x) * 4;
+        imageData.data[dst] = sliceBuffer.current[src];
+        imageData.data[dst + 1] = sliceBuffer.current[src + 1];
+        imageData.data[dst + 2] = sliceBuffer.current[src + 2];
+        imageData.data[dst + 3] = sliceBuffer.current[src + 3];
+      }
+    }
+    ctx.putImageData(imageData, 0, 0);
+    texture.needsUpdate = true;
+  });
+
+  return (
+    <mesh position={slicingPlane.point} quaternion={quaternion}>
+      <planeGeometry args={[2.0, 2.0]} />
+      <meshBasicMaterial
+        map={texture}
+        transparent
+        side={THREE.DoubleSide}
+        depthWrite={false}
+      />
+    </mesh>
+  );
+}
+
 export const HeartView: React.FC = () => {
   const simCanvasRef = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef<SimulationEngine | null>(null);
+  const bboxRef = useRef<BboxInfo | null>(null);
 
   const conductionVelocity = useSimulatorStore((s) => s.simulationParams.conductionVelocity);
   const refractoryPeriod = useSimulatorStore((s) => s.simulationParams.refractoryPeriod);
@@ -207,7 +300,8 @@ export const HeartView: React.FC = () => {
         <pointLight position={[0, 0, -3]} intensity={0.4} color="#ff6688" />
 
         <Suspense fallback={null}>
-          <HeartMesh engineRef={engineRef} />
+          <HeartMesh engineRef={engineRef} bboxRef={bboxRef} />
+          <SlicingPlane engineRef={engineRef} bboxRef={bboxRef} />
         </Suspense>
 
         <OrbitControls enablePan enableZoom enableRotate minDistance={0.5} maxDistance={8} />

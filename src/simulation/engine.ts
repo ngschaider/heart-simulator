@@ -23,6 +23,7 @@
 	  FRAGMENT_SHADER_COPY,
 	  FRAGMENT_SHADER_ALIEV_PANFILOV,
 	  FRAGMENT_SHADER_PROJECTION,
+	  FRAGMENT_SHADER_SLICE,
 	} from './shaders';
 
 	// Full-screen quad: two triangles forming a screen-covering quad
@@ -95,6 +96,20 @@
 	  private uProjState: WebGLUniformLocation | null = null;
 	  private uProjGridSize: WebGLUniformLocation | null = null;
 
+	  // Slice cross-section rendering (Slice 8)
+	  private sliceTexture: WebGLTexture | null = null;
+	  private sliceFramebuffer: WebGLFramebuffer | null = null;
+	  private sliceProgram: WebGLProgram | null = null;
+	  private uSliceState: WebGLUniformLocation | null = null;
+	  private uSlicePlanePoint: WebGLUniformLocation | null = null;
+	  private uSlicePlaneNormal: WebGLUniformLocation | null = null;
+	  private uSliceBboxMin: WebGLUniformLocation | null = null;
+	  private uSliceBboxRange: WebGLUniformLocation | null = null;
+	  private uSlicePadding: WebGLUniformLocation | null = null;
+	  private uSliceActiveSize: WebGLUniformLocation | null = null;
+	  private uSliceGridSize: WebGLUniformLocation | null = null;
+	  private uSliceHalfSize: WebGLUniformLocation | null = null;
+
 	  // Uniform locations (test program)
 	  private uTestTime: WebGLUniformLocation | null = null;
 	  private uTestResolution: WebGLUniformLocation | null = null;
@@ -165,6 +180,7 @@
 	    this.createDefaultMask();
 	    this.createShaderPrograms();
 	    this.createGeometry();
+	    this.createSliceResources();
 	  }
 
 	  /**
@@ -182,6 +198,46 @@
 	    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
 	    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
 	    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+	  }
+
+	  /**
+	   * Create the 128×128 slice framebuffer + shader used by renderSlice().
+	   */
+	  private createSliceResources(): void {
+	    const gl = this.gl;
+	    const SIZE = 128;
+
+	    this.sliceTexture = gl.createTexture();
+	    if (!this.sliceTexture) throw new Error('Failed to create slice texture');
+	    gl.bindTexture(gl.TEXTURE_2D, this.sliceTexture);
+	    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, SIZE, SIZE, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+	    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+	    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+	    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+	    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+	    this.sliceFramebuffer = gl.createFramebuffer();
+	    if (!this.sliceFramebuffer) throw new Error('Failed to create slice framebuffer');
+	    gl.bindFramebuffer(gl.FRAMEBUFFER, this.sliceFramebuffer);
+	    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.sliceTexture, 0);
+	    const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+	    if (status !== gl.FRAMEBUFFER_COMPLETE) {
+	      throw new Error(`Slice framebuffer incomplete: ${status}`);
+	    }
+	    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+
+	    this.sliceProgram = this.createProgram(VERTEX_SHADER_WITH_TEXCOORD, FRAGMENT_SHADER_SLICE);
+	    if (this.sliceProgram) {
+	      this.uSliceState = gl.getUniformLocation(this.sliceProgram, 'u_state');
+	      this.uSlicePlanePoint = gl.getUniformLocation(this.sliceProgram, 'u_planePoint');
+	      this.uSlicePlaneNormal = gl.getUniformLocation(this.sliceProgram, 'u_planeNormal');
+	      this.uSliceBboxMin = gl.getUniformLocation(this.sliceProgram, 'u_bboxMin');
+	      this.uSliceBboxRange = gl.getUniformLocation(this.sliceProgram, 'u_bboxRange');
+	      this.uSlicePadding = gl.getUniformLocation(this.sliceProgram, 'u_padding');
+	      this.uSliceActiveSize = gl.getUniformLocation(this.sliceProgram, 'u_activeSize');
+	      this.uSliceGridSize = gl.getUniformLocation(this.sliceProgram, 'u_gridSize');
+	      this.uSliceHalfSize = gl.getUniformLocation(this.sliceProgram, 'u_halfSize');
+	    }
 	  }
 
 	  /**
@@ -608,6 +664,67 @@
     gl.readPixels(0, 0, this.canvas.width, this.canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, buffer);
   }
 
+  // ─── Slice Cross-Section ──────────────────────────────────────────
+
+  /**
+   * Render a cross-sectional slice of the simulation volume to the internal
+   * 128×128 slice framebuffer. Call readSliceInto() afterwards to retrieve
+   * the pixel data.
+   *
+   * @param planePoint  - plane origin in heart-mesh world coordinates
+   * @param planeNormal - plane normal in heart-mesh world coordinates
+   * @param bboxMin     - heart mesh bounding-box minimum (world)
+   * @param bboxRange   - heart mesh bounding-box extent, max − min (world)
+   * @param halfSize    - half-width of the rendered slice in world units (default 1.0)
+   */
+  public renderSlice(
+    planePoint: [number, number, number],
+    planeNormal: [number, number, number],
+    bboxMin: [number, number, number],
+    bboxRange: [number, number, number],
+    halfSize: number = 1.0,
+  ): void {
+    const gl = this.gl;
+    if (!this.sliceProgram || !this.sliceFramebuffer || !this.pingPongTextures) return;
+
+    const stateTexture = this.pingPongTextures[this.currentIndex];
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.sliceFramebuffer);
+    gl.viewport(0, 0, 128, 128);
+    gl.useProgram(this.sliceProgram);
+
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, stateTexture);
+    gl.uniform1i(this.uSliceState, 0);
+
+    gl.uniform3f(this.uSlicePlanePoint, planePoint[0], planePoint[1], planePoint[2]);
+    gl.uniform3f(this.uSlicePlaneNormal, planeNormal[0], planeNormal[1], planeNormal[2]);
+    gl.uniform3f(this.uSliceBboxMin, bboxMin[0], bboxMin[1], bboxMin[2]);
+    gl.uniform3f(this.uSliceBboxRange, bboxRange[0], bboxRange[1], bboxRange[2]);
+    gl.uniform1f(this.uSlicePadding, 8.0);
+    gl.uniform1f(this.uSliceActiveSize, this.gridResolution - 16.0);
+    gl.uniform1f(this.uSliceGridSize, this.gridResolution);
+    gl.uniform1f(this.uSliceHalfSize, halfSize);
+
+    gl.bindVertexArray(this.quadVao);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+    // Restore default framebuffer and viewport
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+  }
+
+  /**
+   * Read the last renderSlice() output into a pre-allocated RGBA8 buffer.
+   * Buffer must be 128×128×4 = 65536 bytes. Y=0 is the bottom row (WebGL convention).
+   */
+  public readSliceInto(buffer: Uint8Array): void {
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.sliceFramebuffer);
+    gl.readPixels(0, 0, 128, 128, gl.RGBA, gl.UNSIGNED_BYTE, buffer);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+
   // ─── Cleanup ───────────────────────────────────────────────────────
 
 	  /**
@@ -658,6 +775,19 @@
 	    if (this.quadVao) {
 	      gl.deleteVertexArray(this.quadVao);
 	      this.quadVao = null;
+	    }
+
+	    if (this.sliceTexture) {
+	      gl.deleteTexture(this.sliceTexture);
+	      this.sliceTexture = null;
+	    }
+	    if (this.sliceFramebuffer) {
+	      gl.deleteFramebuffer(this.sliceFramebuffer);
+	      this.sliceFramebuffer = null;
+	    }
+	    if (this.sliceProgram) {
+	      gl.deleteProgram(this.sliceProgram);
+	      this.sliceProgram = null;
 	    }
 	  }
 	}

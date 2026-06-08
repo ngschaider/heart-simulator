@@ -313,6 +313,96 @@
 	`;
 
 	/**
+	 * Slicing plane cross-section shader.
+	 *
+	 * For each pixel in the 128×128 output, builds a world-space position on the
+	 * cutting plane using the tangent frame derived from the plane normal, converts
+	 * that position to voxel coordinates, and samples the state atlas.
+	 *
+	 * Uniforms:
+	 *   u_state      — simulation state atlas (RGBA32F, 2048×1024)
+	 *   u_planePoint — plane origin in world space
+	 *   u_planeNormal — plane normal in world space (need not be unit-length)
+	 *   u_bboxMin    — heart mesh bounding-box minimum in world space
+	 *   u_bboxRange  — heart mesh bounding-box extent (max − min)
+	 *   u_padding    — voxel padding around the mesh boundary (8)
+	 *   u_activeSize — voxel grid size inside padding (112 = 128 − 2×8)
+	 *   u_gridSize   — full grid resolution (128)
+	 *   u_halfSize   — half-width of the slice plane in world units (1.0)
+	 */
+	export const FRAGMENT_SHADER_SLICE = `#version 300 es
+	precision highp float;
+
+	uniform sampler2D u_state;
+	uniform vec3 u_planePoint;
+	uniform vec3 u_planeNormal;
+	uniform vec3 u_bboxMin;
+	uniform vec3 u_bboxRange;
+	uniform float u_padding;
+	uniform float u_activeSize;
+	uniform float u_gridSize;
+	uniform float u_halfSize;
+
+	in vec2 v_texcoord;
+	out vec4 fragColor;
+
+	const float TEX_WIDTH = 2048.0;
+	const float TEX_HEIGHT = 1024.0;
+
+	void buildTangents(vec3 n, out vec3 t1, out vec3 t2) {
+	  vec3 ref = abs(n.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+	  t1 = normalize(cross(ref, n));
+	  t2 = cross(n, t1);
+	}
+
+	vec2 voxelToUV(float vx, float vy, float vz) {
+	  float z = floor(vz + 0.5);
+	  float tileX = mod(z, 16.0);
+	  float tileY = floor(z / 16.0);
+	  float px = floor(vx + 0.5) + tileX * u_gridSize + 0.5;
+	  float py = floor(vy + 0.5) + tileY * u_gridSize + 0.5;
+	  return vec2(px / TEX_WIDTH, py / TEX_HEIGHT);
+	}
+
+	void main() {
+	  vec3 n = normalize(u_planeNormal);
+	  vec3 t1, t2;
+	  buildTangents(n, t1, t2);
+
+	  // UV [0,1] → world position on the cutting plane
+	  vec3 worldPos = u_planePoint
+	    + (v_texcoord.x - 0.5) * 2.0 * u_halfSize * t1
+	    + (v_texcoord.y - 0.5) * 2.0 * u_halfSize * t2;
+
+	  // World → voxel coordinates
+	  vec3 vf = u_padding + (worldPos - u_bboxMin) / max(u_bboxRange, vec3(0.001)) * u_activeSize;
+
+	  if (any(lessThan(vf, vec3(0.5))) || any(greaterThanEqual(vf, vec3(u_gridSize - 0.5)))) {
+	    fragColor = vec4(0.0, 0.0, 0.0, 0.0);
+	    return;
+	  }
+
+	  vec4 s = texture(u_state, voxelToUV(vf.x, vf.y, vf.z));
+	  float exc = s.r;
+	  float rec = s.g;
+
+	  vec3 color;
+	  if (exc < 0.05) {
+	    color = vec3(0.02, 0.02, 0.08);
+	  } else if (exc > 0.5) {
+	    float t = (exc - 0.5) * 2.0;
+	    color = mix(vec3(0.8, 0.1, 0.0), vec3(1.0, 0.9, 0.3), t);
+	  } else {
+	    float t = exc * 2.0;
+	    color = mix(vec3(0.1, 0.0, 0.2), vec3(0.8, 0.1, 0.0), t);
+	  }
+	  color += vec3(0.05, 0.0, 0.1) * rec;
+
+	  fragColor = vec4(color, 0.85);
+	}
+	`;
+
+	/**
 	 * 2D projection shader — renders the 3D simulation volume as a flat 2D image.
 	 *
 	 * Takes the 3D state texture and produces a max-intensity projection
