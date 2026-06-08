@@ -6,9 +6,11 @@
  *          on load and the mask is uploaded to the GPU — waves stay inside tissue.
  * Slice 7: Excitation coloring — vertex colors driven by the simulation projection.
  * Slice 8: Semi-transparent slicing plane with live excitation cross-section texture.
+ * Slice 9: Drag-to-translate on the slicing plane; OrbitControls disabled during drag.
  */
-import React, { Suspense, useEffect, useMemo, useRef } from 'react';
-import { Canvas, useFrame } from '@react-three/fiber';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef } from 'react';
+import { Canvas, useFrame, useThree } from '@react-three/fiber';
+import type { ThreeEvent } from '@react-three/fiber';
 import { OrbitControls, useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -134,14 +136,30 @@ function SlicingPlane({
   engineRef,
   bboxRef,
   sliceCanvasRef,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  orbitRef,
 }: {
   engineRef: React.RefObject<SimulationEngine | null>;
   bboxRef: React.RefObject<BboxInfo | null>;
   sliceCanvasRef?: React.RefObject<HTMLCanvasElement | null>;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  orbitRef?: React.RefObject<any>;
 }) {
   const slicingPlane = useSimulatorStore((s) => s.slicingPlane);
+  const setSlicingPlane = useSimulatorStore((s) => s.setSlicingPlane);
+  const { camera, gl } = useThree();
+
   const sliceBuffer = useRef(new Uint8Array(128 * 128 * 4));
   const frameRef = useRef(0);
+
+  // Keep a ref to the latest slicingPlane so drag callbacks don't go stale
+  const slicingPlaneRef = useRef(slicingPlane);
+  useEffect(() => { slicingPlaneRef.current = slicingPlane; }, [slicingPlane]);
+
+  const isDraggingRef = useRef(false);
+  const dragStartWorldRef = useRef(new THREE.Vector3());
+  const planeStartPointRef = useRef<[number, number, number]>([0, 0, 0]);
+  const helperPlaneRef = useRef(new THREE.Plane());
 
   const canvas = useMemo(() => {
     const c = document.createElement('canvas');
@@ -197,8 +215,73 @@ function SlicingPlane({
     texture.needsUpdate = true;
   });
 
+  // Drag-to-translate: move the plane along its normal when the user drags it.
+  // A camera-facing helper plane is used to convert screen-space mouse movement
+  // to 3D world displacement, which is then projected onto the slice normal.
+  const handlePointerDown = useCallback((e: ThreeEvent<PointerEvent>) => {
+    e.stopPropagation();
+    isDraggingRef.current = true;
+    dragStartWorldRef.current.copy(e.point);
+    planeStartPointRef.current = [...slicingPlaneRef.current.point] as [number, number, number];
+
+    // Camera-facing helper plane anchored at the pick point
+    const camDir = camera.getWorldDirection(new THREE.Vector3());
+    helperPlaneRef.current.setFromNormalAndCoplanarPoint(camDir, e.point);
+
+    gl.domElement.style.cursor = 'grabbing';
+    if (orbitRef?.current) orbitRef.current.enabled = false;
+
+    const raycaster = new THREE.Raycaster();
+
+    const onMove = (ev: PointerEvent) => {
+      const rect = gl.domElement.getBoundingClientRect();
+      const nx = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+      const ny = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(new THREE.Vector2(nx, ny), camera);
+
+      const hit = new THREE.Vector3();
+      if (raycaster.ray.intersectPlane(helperPlaneRef.current, hit)) {
+        const delta = hit.clone().sub(dragStartWorldRef.current);
+        const n = new THREE.Vector3(...slicingPlaneRef.current.normal);
+        const dist = delta.dot(n);
+        setSlicingPlane({
+          point: [
+            planeStartPointRef.current[0] + dist * n.x,
+            planeStartPointRef.current[1] + dist * n.y,
+            planeStartPointRef.current[2] + dist * n.z,
+          ],
+        });
+      }
+    };
+
+    const onUp = () => {
+      isDraggingRef.current = false;
+      gl.domElement.style.cursor = '';
+      if (orbitRef?.current) orbitRef.current.enabled = true;
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  }, [camera, gl, setSlicingPlane, orbitRef]);
+
+  const handlePointerEnter = useCallback(() => {
+    if (!isDraggingRef.current) gl.domElement.style.cursor = 'grab';
+  }, [gl]);
+
+  const handlePointerLeave = useCallback(() => {
+    if (!isDraggingRef.current) gl.domElement.style.cursor = '';
+  }, [gl]);
+
   return (
-    <mesh position={slicingPlane.point} quaternion={quaternion}>
+    <mesh
+      position={slicingPlane.point}
+      quaternion={quaternion}
+      onPointerDown={handlePointerDown}
+      onPointerEnter={handlePointerEnter}
+      onPointerLeave={handlePointerLeave}
+    >
       <planeGeometry args={[2.0, 2.0]} />
       <meshBasicMaterial
         map={texture}
@@ -216,6 +299,8 @@ export const HeartView: React.FC<{ sliceCanvasRef?: React.RefObject<HTMLCanvasEl
   const simCanvasRef = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef<SimulationEngine | null>(null);
   const bboxRef = useRef<BboxInfo | null>(null);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const orbitRef = useRef<any>(null);
 
   const conductionVelocity = useSimulatorStore((s) => s.simulationParams.conductionVelocity);
   const refractoryPeriod = useSimulatorStore((s) => s.simulationParams.refractoryPeriod);
@@ -315,10 +400,10 @@ export const HeartView: React.FC<{ sliceCanvasRef?: React.RefObject<HTMLCanvasEl
 
         <Suspense fallback={null}>
           <HeartMesh engineRef={engineRef} bboxRef={bboxRef} />
-          <SlicingPlane engineRef={engineRef} bboxRef={bboxRef} sliceCanvasRef={sliceCanvasRef} />
+          <SlicingPlane engineRef={engineRef} bboxRef={bboxRef} sliceCanvasRef={sliceCanvasRef} orbitRef={orbitRef} />
         </Suspense>
 
-        <OrbitControls enablePan enableZoom enableRotate minDistance={0.5} maxDistance={8} />
+        <OrbitControls ref={orbitRef} enablePan enableZoom enableRotate minDistance={0.5} maxDistance={8} />
       </Canvas>
 
       <div
@@ -333,7 +418,7 @@ export const HeartView: React.FC<{ sliceCanvasRef?: React.RefObject<HTMLCanvasEl
           userSelect: 'none',
         }}
       >
-        3D Heart View — drag to rotate · scroll to zoom
+        3D Heart View — drag heart to rotate · drag plane to slice · scroll to zoom
       </div>
     </div>
   );

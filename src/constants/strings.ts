@@ -22,7 +22,11 @@ export const STRINGS = {
   capturing: 'Capturing...',
 
   // Slicing Plane
-  resetSlice: 'Reset Slice',
+  slicingPlane: 'Slicing Plane',
+  resetSlice: 'Reset',
+  axial: 'Axial (XY)',
+  coronal: 'Coronal (XZ)',
+  sagittal: 'Sagittal (YZ)',
 
   // Block Regions
   blockRegions: 'Conduction Blocks',

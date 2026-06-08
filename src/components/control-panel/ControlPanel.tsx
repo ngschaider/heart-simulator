@@ -9,7 +9,7 @@
 import React from 'react';
 import { useSimulatorStore } from '../../store';
 import { STRINGS } from '../../constants/strings';
-import { ALL_LEADS, PREDEFINED_BLOCK_REGIONS } from '../../constants/simulation';
+import { ALL_LEADS, DEFAULT_SLICING_PLANE, PREDEFINED_BLOCK_REGIONS } from '../../constants/simulation';
 import type { Lead } from '../../types';
 
 // ── SliderRow ────────────────────────────────────────────────────────────────
@@ -142,6 +142,24 @@ const BLOCK_LABELS: Record<string, string> = {
   'right-bundle': STRINGS.rightBundle,
 };
 
+const SLICE_ORIENTATIONS: { label: string; normal: [number, number, number] }[] = [
+  { label: STRINGS.axial,    normal: [0, 0, 1] },
+  { label: STRINGS.coronal,  normal: [0, 1, 0] },
+  { label: STRINGS.sagittal, normal: [1, 0, 0] },
+];
+
+const sliceOrientationButtonStyle: React.CSSProperties = {
+  flex: 1,
+  padding: '6px 4px',
+  background: '#0a0a1a',
+  color: '#aaa',
+  border: '1px solid #333',
+  borderRadius: '4px',
+  fontSize: '0.72rem',
+  cursor: 'pointer',
+  textAlign: 'center',
+};
+
 // ── ControlPanel ─────────────────────────────────────────────────────────────
 
 export const ControlPanel: React.FC = () => {
@@ -157,6 +175,8 @@ export const ControlPanel: React.FC = () => {
   );
   const setHeartRate = useSimulatorStore((s) => s.setHeartRate);
   const setLead = useSimulatorStore((s) => s.setLead);
+  const setSlicingPlane = useSimulatorStore((s) => s.setSlicingPlane);
+  const resetSlicingPlane = useSimulatorStore((s) => s.resetSlicingPlane);
   const addBlockRegion = useSimulatorStore((s) => s.addBlockRegion);
   const removeBlockRegion = useSimulatorStore((s) => s.removeBlockRegion);
 
@@ -211,6 +231,26 @@ export const ControlPanel: React.FC = () => {
             </option>
           ))}
         </select>
+      </div>
+
+      {/* Slicing Plane */}
+      <div style={sectionStyle}>
+        <div style={sectionTitleStyle}>{STRINGS.slicingPlane}</div>
+        <div style={{ display: 'flex', gap: '6px', marginBottom: '8px' }}>
+          {SLICE_ORIENTATIONS.map(({ label, normal }) => (
+            <button
+              key={label}
+              onClick={() => setSlicingPlane({ normal, point: DEFAULT_SLICING_PLANE.point })}
+              style={sliceOrientationButtonStyle}
+              title={label}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <button onClick={resetSlicingPlane} style={blockButtonInactiveStyle}>
+          ↺ {STRINGS.resetSlice}
+        </button>
       </div>
 
       {/* Conduction Blocks */}
