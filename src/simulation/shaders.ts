@@ -1,76 +1,380 @@
-// Shader source strings for the simulation pipeline.
-// Slice 2: Full-screen quad vertex shader + animated test fragment shader.
-// Slice 3 will add Aliev-Panfilov model shaders.
+	// Shader source strings for the simulation pipeline.
+	// Slice 2: Full-screen quad vertex shader + animated test fragment shader.
+	// Slice 3: Aliev-Panfilov excitable media model on 3D voxel grid.
 
-/**
- * Full-screen quad vertex shader.
- * Passes through positions for a screen-covering triangle strip.
- */
-export const VERTEX_SHADER = `#version 300 es
-precision highp float;
+	/**
+	 * Full-screen quad vertex shader.
+	 * Passes through positions for a screen-covering triangle strip.
+	 */
+	export const VERTEX_SHADER = `#version 300 es
+	precision highp float;
 
-in vec4 a_position;
+	in vec4 a_position;
 
-void main() {
-  gl_Position = a_position;
-}
-`;
+	void main() {
+	  gl_Position = a_position;
+	}
+	`;
 
-/**
- * Slice 2 test fragment shader — animated circular wave pattern.
- * Verifies that: ping-pong works, textures can be read/written,
- * uniforms update each frame, and the loop runs without corruption.
- *
- * u_time: elapsed seconds since engine start
- * u_resolution: viewport size in pixels
- * u_texture: previous frame state (for ping-pong feedback test)
- * u_state: which ping-pong texture to read (0 or 1)
- */
-export const FRAGMENT_SHADER_TEST = `#version 300 es
-precision highp float;
+	/**
+	 * Vertex shader for simulation/projection passes.
+	 * Passes through position and emits texture coordinates.
+	 */
+	export const VERTEX_SHADER_WITH_TEXCOORD = `#version 300 es
+	precision highp float;
 
-uniform float u_time;
-uniform vec2 u_resolution;
-uniform sampler2D u_texture;
-uniform float u_state;
+	in vec4 a_position;
+	out vec2 v_texcoord;
 
-out vec4 fragColor;
+	void main() {
+	  gl_Position = a_position;
+	  // Map from [-1,1] to [0,1]
+	  v_texcoord = a_position.xy * 0.5 + 0.5;
+	}
+	`;
 
-void main() {
-  vec2 uv = gl_FragCoord.xy / u_resolution;
+	/**
+	 * Slice 2 test fragment shader — animated circular wave pattern.
+	 * Verifies that: ping-pong works, textures can be read/written,
+	 * uniforms update each frame, and the loop runs without corruption.
+	 *
+	 * u_time: elapsed seconds since engine start
+	 * u_resolution: viewport size in pixels
+	 * u_texture: previous frame state (for ping-pong feedback test)
+	 * u_state: which ping-pong texture to read (0 or 1)
+	 */
+	export const FRAGMENT_SHADER_TEST = `#version 300 es
+	precision highp float;
 
-  // Animated concentric circles from center
-  vec2 center = vec2(0.5, 0.5);
-  float dist = distance(uv, center);
-  float wave = sin(dist * 30.0 - u_time * 4.0) * 0.5 + 0.5;
+	uniform float u_time;
+	uniform vec2 u_resolution;
+	uniform sampler2D u_texture;
+	uniform float u_state;
 
-  // Color based on wave + time
-  vec3 col = vec3(
-    wave * 0.8 + 0.2,
-    wave * 0.3 + 0.1,
-    0.2 + 0.3 * sin(u_time * 0.5)
-  );
+	out vec4 fragColor;
 
-  // Subtle feedback from previous frame (proves ping-pong works)
-  vec4 prev = texture(u_texture, uv);
-  col = mix(col, prev.rgb, 0.05);
+	void main() {
+	  vec2 uv = gl_FragCoord.xy / u_resolution;
 
-  fragColor = vec4(col, 1.0);
-}
-`;
+	  // Animated concentric circles from center
+	  vec2 center = vec2(0.5, 0.5);
+	  float dist = distance(uv, center);
+	  float wave = sin(dist * 30.0 - u_time * 4.0) * 0.5 + 0.5;
 
-/**
- * Simple copy fragment shader for ping-pong blit pass.
- */
-export const FRAGMENT_SHADER_COPY = `#version 300 es
-precision highp float;
+	  // Color based on wave + time
+	  vec3 col = vec3(
+	    wave * 0.8 + 0.2,
+	    wave * 0.3 + 0.1,
+	    0.2 + 0.3 * sin(u_time * 0.5)
+	  );
 
-uniform sampler2D u_texture;
+	  // Subtle feedback from previous frame (proves ping-pong works)
+	  vec4 prev = texture(u_texture, uv);
+	  col = mix(col, prev.rgb, 0.05);
 
-out vec4 fragColor;
+	  fragColor = vec4(col, 1.0);
+	}
+	`;
 
-void main() {
-  vec2 uv = gl_FragCoord.xy / vec2(textureSize(u_texture, 0));
-  fragColor = texture(u_texture, uv);
-}
-`;
+	/**
+	 * Simple copy fragment shader for ping-pong blit pass.
+	 */
+	export const FRAGMENT_SHADER_COPY = `#version 300 es
+	precision highp float;
+
+	uniform sampler2D u_texture;
+
+	out vec4 fragColor;
+
+	void main() {
+	  vec2 uv = gl_FragCoord.xy / vec2(textureSize(u_texture, 0));
+	  fragColor = texture(u_texture, uv);
+	}
+	`;
+
+	// ═══════════════════════════════════════════════════════════════════
+	// Slice 3: Aliev-Panfilov Excitable Media Model
+	// ═══════════════════════════════════════════════════════════════════
+
+	/**
+	 * Aliev-Panfilov simulation fragment shader.
+	 *
+	 * Each voxel stores two state variables in a 3D floating-point texture:
+	 *   R channel: excitation (u) — 0 = resting, 1 = fully depolarized
+	 *   G channel: recovery (v) — slow variable for refractoriness
+	 *
+	 * The shader renders one z-slice at a time (gl_FragCoord.z is not available
+	 * in standard fragment shaders), so we iterate over all z layers by
+	 * rendering multiple passes or encode the 3D volume across a 2D texture atlas.
+	 *
+	 * For 128^3 voxels we use a 2D texture of size (128*128) x 128 = 16384 x 128,
+	 * where each column is a z-layer and each group of 128 columns is a row of xy slices.
+	 * Actually, simpler: use a 2D texture of 128 x 128 where each "pixel" stores
+	 * one z-column compactly. But that's 128 z-layers per pixel which doesn't fit in RGBA.
+	 *
+	 * Instead, we use a 2D texture atlas: 128 columns (x) x 16384 rows (y*128+z).
+	 * That's too large. Better approach: 1024 x 1024 texture, each 4x4 block = one z-layer.
+	 *
+	 * Simplest approach for Slice 3: render each z-slice as a separate pass,
+	 * using gl_Layer in a geometry shader — but WebGL2 doesn't have geometry shaders.
+	 *
+	 * Final approach: Use a 2D texture of size (128 * 16) x (128 * 8) = 2048 x 1024.
+	 * Each 128x128 tile is one z-layer. We render one tile per draw call, setting
+	 * u_zLayer to select which z-slice to compute. The fragment shader reads the
+	 * entire 2D atlas and computes the 3D neighborhood.
+	 *
+	 * Actually, the simplest viable approach: store the 3D grid in a 2D texture
+	 * of size 128 x (128 * 128) = 128 x 16384 — but that exceeds most GPU max texture sizes.
+	 *
+	 * PRAGMATIC APPROACH: Use a 2D texture of 1024 x 1024 where each 8x8 block of pixels
+	 * represents one xy-slice, and we have 16 such blocks per row (16*8=128 columns).
+	 * With 128 rows of blocks (128*8=1024 rows), we get 128 z-layers.
+	 * Each pixel stores one voxel. So the texture is 1024 x 1024 = 1M pixels = 128^3 voxels.
+	 *
+	 * Mapping: voxel(x, y, z) → pixel(x + (z % 16) * 128, y + floor(z / 16) * 128)
+	 * Wait, that's 1024 x 1024 which is fine.
+	 *
+	 * Simpler: just use a flat 2D texture of 1024 x 1024.
+	 * voxel(x, y, z) → texel(x + (z % 16) * 128, y + floor(z / 16) * 128)
+	 * where z_layer = z, tile_x = z % 16, tile_y = floor(z / 16)
+	 * pixel_x = x + tile_x * 128
+	 * pixel_y = y + tile_y * 128
+	 *
+	 * This gives us a 1024 x 1024 texture holding all 128^3 = 2,097,152 voxels.
+	 */
+
+	/**
+	 * Aliev-Panfilov simulation step shader.
+	 *
+	 * Uniforms:
+	 *   u_state: 3D simulation state texture (2D atlas encoding)
+	 *   u_dt: simulation time step
+	 *   u_cv: conduction velocity (controls diffusion rate)
+	 *   u_rp: refractory period (controls recovery rate)
+	 *   u_time: current time in seconds
+	 *   u_hr: heart rate in BPM (for SA node stimulation)
+	 *   u_gridSize: grid resolution (128)
+	 *
+	 * The shader computes one z-layer per invocation. We render to a tile
+	 * in the output atlas corresponding to the current z-layer.
+	 *
+	 * For Slice 3, we simplify: the entire simulation runs in a single draw call
+	 * per z-layer, iterating over all 128 layers. Each layer is a 128x128 region.
+	 *
+	 * We use a 2D texture atlas layout:
+	 *   - 16 tiles wide (16 * 128 = 2048)
+	 *   - 8 tiles tall (8 * 128 = 1024)
+	 *   - Total: 16 * 8 = 128 z-layers
+	 *   - Texture size: 2048 x 1024
+	 *
+	 * Voxel(x, y, z):
+	 *   tileX = z % 16;
+	 *   tileY = z / 16;
+	 *   pixX = x + tileX * 128;
+	 *   pixY = y + tileY * 128;
+	 *   u = pixX / 2048.0;
+	 *   v = pixY / 1024.0;
+	 */
+	export const FRAGMENT_SHADER_ALIEV_PANFILOV = `#version 300 es
+	precision highp float;
+
+	uniform sampler2D u_state;
+	uniform float u_dt;
+	uniform float u_cv;
+	uniform float u_rp;
+	uniform float u_time;
+	uniform float u_hr;
+	uniform float u_gridSize;
+
+	in vec2 v_texcoord;
+	out vec4 fragColor;
+
+	// Atlas layout constants
+	const float TILES_X = 16.0;
+	const float TILES_Y = 8.0;
+	const float TEX_WIDTH = 2048.0;
+	const float TEX_HEIGHT = 1024.0;
+
+	// Convert 3D voxel coordinates to 2D texture coordinates
+	vec2 voxelToUV(int x, int y, int z) {
+	  float tileX = float(z % 16);
+	  float tileY = float(z / 16);
+	  float pixX = float(x) + tileX * u_gridSize + 0.5;
+	  float pixY = float(y) + tileY * u_gridSize + 0.5;
+	  return vec2(pixX / TEX_WIDTH, pixY / TEX_HEIGHT);
+	}
+
+	// Read a voxel's (u, v) state from the 3D texture atlas
+	vec2 readVoxel(int x, int y, int z) {
+	  // Clamp to grid boundaries
+	  x = clamp(x, 0, int(u_gridSize) - 1);
+	  y = clamp(y, 0, int(u_gridSize) - 1);
+	  z = clamp(z, 0, int(u_gridSize) - 1);
+	  vec2 uv = voxelToUV(x, y, z);
+	  vec4 tex = texture(u_state, uv);
+	  return tex.rg; // r = excitation (u), g = recovery (v)
+	}
+
+	void main() {
+	  // Determine which voxel this fragment corresponds to
+	  // We render the full atlas, so gl_FragCoord tells us the pixel
+	  float gridSize = u_gridSize;
+
+	  // Which tile are we in?
+	  int tileX = int(gl_FragCoord.x - 0.5) / int(gridSize);
+	  int tileY = int(gl_FragCoord.y - 0.5) / int(gridSize);
+	  int z = tileX + tileY * 16;
+
+	  // Position within the tile
+	  int x = int(gl_FragCoord.x - 0.5) - tileX * int(gridSize);
+	  int y = int(gl_FragCoord.y - 0.5) - tileY * int(gridSize);
+
+	  // Bounds check
+	  if (z >= int(gridSize) || x >= int(gridSize) || y >= int(gridSize)) {
+	    fragColor = vec4(0.0, 0.0, 0.0, 1.0);
+	    return;
+	  }
+
+	  // Read current state
+	  vec2 state = readVoxel(x, y, z);
+	  float u = state.r;
+	  float v = state.g;
+
+	  // ── Diffusion term (6-neighbor Laplacian) ──
+	  float diffusion = 0.0;
+	  vec2 neighbor;
+
+	  neighbor = readVoxel(x + 1, y, z); diffusion += neighbor.r - u;
+	  neighbor = readVoxel(x - 1, y, z); diffusion += neighbor.r - u;
+	  neighbor = readVoxel(x, y + 1, z); diffusion += neighbor.r - u;
+	  neighbor = readVoxel(x, y - 1, z); diffusion += neighbor.r - u;
+	  neighbor = readVoxel(x, y, z + 1); diffusion += neighbor.r - u;
+	  neighbor = readVoxel(x, y, z - 1); diffusion += neighbor.r - u;
+
+	  // Diffusion coefficient from conduction velocity
+	  // D = cv * dt / (dx * dx), tuned for stability
+	  float D = u_cv * u_dt * 0.001;
+
+	  // ── Aliev-Panfilov reaction terms ──
+	  // Parameters (tuned for cardiac tissue)
+	  float a = 0.1;    // threshold for excitation
+	  float k = 8.0;    // recovery rate scaling
+	  float eps0 = 0.01; // base time scale of recovery
+	  float mu1 = 0.2;  // recovery kinetics
+	  float mu2 = 0.3;  // recovery kinetics
+
+	  // Time scale factor: refractory period controls recovery speed
+	  // Normal RP ~ 250ms, we scale relative to that
+	  float eps = eps0 + mu1 * v / (mu2 + u);
+	  float rpScale = 250.0 / max(u_rp, 50.0); // normalize around 250ms
+
+	  // Reaction: du/dt = -k*u*(u-a)*(u-1.0) - u*v + D*laplacian(u)
+	  float reaction_u = -k * u * (u - a) * (u - 1.0) - u * v;
+
+	  // Reaction: dv/dt = eps * (-v - k*u*(u - a - 1.0))
+	  float reaction_v = eps * rpScale * (-v - k * u * (u - a - 1.0));
+
+	  // ── Time integration (forward Euler) ──
+	  float newU = u + u_dt * (D * diffusion + reaction_u);
+	  float newV = v + u_dt * reaction_v;
+
+	  // Clamp to valid range
+	  newU = clamp(newU, 0.0, 1.0);
+	  newV = clamp(newV, 0.0, 1.0);
+
+	  // ── SA Node stimulation ──
+	  // SA node located at approximately (64, 80, 64) in grid coords
+	  // (right atrium, upper portion of the heart)
+	  int saX = 64, saY = 80, saZ = 64;
+	  float saRadius = 3.0;
+	  float distToSA = distance(vec3(float(x), float(y), float(z)),
+	                             vec3(float(saX), float(saY), float(saZ)));
+
+	  if (distToSA < saRadius) {
+	    // SA node fires periodically based on heart rate
+	    float beatInterval = 60.0 / max(u_hr, 1.0); // seconds per beat
+	    float phase = mod(u_time, beatInterval);
+
+	    // Stimulation pulse: ~50ms duration at the start of each beat
+	    if (phase < 0.05) {
+	      newU = 1.0; // Force excitation
+	    }
+	  }
+
+	  fragColor = vec4(newU, newV, 0.0, 1.0);
+	}
+	`;
+
+	/**
+	 * 2D projection shader — renders the 3D simulation volume as a flat 2D image.
+	 *
+	 * Takes the 3D state texture and produces a max-intensity projection
+	 * along the Z axis, mapping excitation to a color gradient.
+	 *
+	 * Color mapping:
+	 *   Resting (u ≈ 0) → dark blue/black
+	 *   Depolarized (u ≈ 1) → bright red/yellow
+	 *   Repolarizing (u decreasing, v high) → purple/magenta
+	 */
+	export const FRAGMENT_SHADER_PROJECTION = `#version 300 es
+	precision highp float;
+
+	uniform sampler2D u_state;
+	uniform float u_gridSize;
+
+	in vec2 v_texcoord;
+	out vec4 fragColor;
+
+	const float TILES_X = 16.0;
+	const float TILES_Y = 8.0;
+	const float TEX_WIDTH = 2048.0;
+	const float TEX_HEIGHT = 1024.0;
+
+	vec2 voxelToUV(int x, int y, int z) {
+	  float tileX = float(z % 16);
+	  float tileY = float(z / 16);
+	  float pixX = float(x) + tileX * u_gridSize + 0.5;
+	  float pixY = float(y) + tileY * u_gridSize + 0.5;
+	  return vec2(pixX / TEX_WIDTH, pixY / TEX_HEIGHT);
+	}
+
+	void main() {
+	  // Map fragment to xy position in the grid
+	  int x = int(gl_FragCoord.x / u_gridSize * u_gridSize);
+	  int y = int(gl_FragCoord.y / u_gridSize * u_gridSize);
+
+	  // Max-intensity projection along Z
+	  float maxU = 0.0;
+	  float maxV = 0.0;
+
+	  for (int z = 0; z < 128; z++) {
+	    vec2 uv = voxelToUV(x, y, z);
+	    vec4 tex = texture(u_state, uv);
+	    if (tex.r > maxU) {
+	      maxU = tex.r;
+	      maxV = tex.g;
+	    }
+	  }
+
+	  // Color mapping
+	  vec3 color;
+
+	  if (maxU < 0.05) {
+	    // Resting state — dark background
+	    color = vec3(0.02, 0.02, 0.08);
+	  } else if (maxU > 0.5) {
+	    // Fully depolarized — bright red/yellow
+	    float t = (maxU - 0.5) * 2.0;
+	    color = mix(vec3(0.8, 0.1, 0.0), vec3(1.0, 0.9, 0.3), t);
+	  } else {
+	    // Partially excited — gradient from dark to red
+	    float t = maxU * 2.0;
+	    color = mix(vec3(0.1, 0.0, 0.2), vec3(0.8, 0.1, 0.0), t);
+	  }
+
+	  // Add subtle recovery glow
+	  color += vec3(0.05, 0.0, 0.1) * maxV;
+
+	  fragColor = vec4(color, 1.0);
+	}
+	`;
