@@ -1,114 +1,85 @@
-	/**
-	 * 3D Heart View Component
-	 *
-	 * Slice 2: Hosts the WebGL canvas with the GPU foundation.
-	 * Slice 3: Aliev-Panfilov simulation running on the GPU.
-	 * Slice 6 will set up Three.js/R3F canvas.
-	 * Slice 7 will add excitation coloring.
-	 * Slice 8 will add slicing plane rendering.
-	 */
-	import React, { useEffect, useRef, useState } from 'react';
-	import { SimulationEngine } from '../../simulation/engine';
-	import { useSimulatorStore } from '../../store';
-	import { GRID_RESOLUTION } from '../../constants/simulation';
+/**
+ * 3D Heart View Component
+ *
+ * Slice 6: React Three Fiber canvas with heart.glb + OrbitControls.
+ * Slice 7 will add excitation coloring from the simulation volume.
+ * Slice 8 will add slicing plane rendering.
+ */
+import React, { Suspense } from 'react';
+import { Canvas } from '@react-three/fiber';
+import { OrbitControls, useGLTF } from '@react-three/drei';
+import * as THREE from 'three';
 
-	export const HeartView: React.FC = () => {
-	  const canvasRef = useRef<HTMLCanvasElement>(null);
-	  const engineRef = useRef<SimulationEngine | null>(null);
-	  const [status, setStatus] = useState<'initializing' | 'running' | 'error'>('initializing');
-	  const [frame, setFrame] = useState(0);
+function HeartMesh() {
+  const { scene } = useGLTF('/heart.glb');
 
-	  // Subscribe to simulation parameters from the store
-	  const conductionVelocity = useSimulatorStore((s) => s.simulationParams.conductionVelocity);
-	  const refractoryPeriod = useSimulatorStore((s) => s.simulationParams.refractoryPeriod);
-	  const heartRate = useSimulatorStore((s) => s.simulationParams.heartRate);
+  // Apply a neutral anatomical material — the generated GLB has no materials
+  React.useMemo(() => {
+    scene.traverse((child) => {
+      if (child instanceof THREE.Mesh) {
+        child.material = new THREE.MeshStandardMaterial({
+          color: '#c0392b',
+          roughness: 0.65,
+          metalness: 0.05,
+          side: THREE.FrontSide,
+        });
+      }
+    });
+  }, [scene]);
 
-	  useEffect(() => {
-	    const canvas = canvasRef.current;
-	    if (!canvas) return;
+  return <primitive object={scene} />;
+}
 
-	    // Size the canvas to match its display size
-	    const resizeCanvas = () => {
-	      const rect = canvas.getBoundingClientRect();
-	      canvas.width = rect.width;
-	      canvas.height = rect.height;
-	    };
-	    resizeCanvas();
+export const HeartView: React.FC = () => {
+  return (
+    <div
+      style={{
+        flex: 1,
+        background: '#0a0a1a',
+        position: 'relative',
+      }}
+    >
+      <Canvas
+        camera={{ position: [0, 0, 2.2], fov: 50, near: 0.01, far: 100 }}
+        gl={{ antialias: true }}
+        style={{ width: '100%', height: '100%' }}
+      >
+        {/* Key light — warm from upper right */}
+        <directionalLight position={[4, 8, 6]} intensity={1.2} color="#fff8f0" />
+        {/* Fill light — cool blue-purple from lower left */}
+        <directionalLight position={[-3, -4, -5]} intensity={0.35} color="#6688cc" />
+        {/* Ambient — prevents pitch-black shadows */}
+        <ambientLight intensity={0.25} />
+        {/* Rim light — subtle pink from behind */}
+        <pointLight position={[0, 0, -3]} intensity={0.4} color="#ff6688" />
 
-	    try {
-	      const engine = new SimulationEngine({
-	        canvas,
-	        resolution: GRID_RESOLUTION,
-	        onFrame: (f) => setFrame(f),
-	        uniforms: {
-	          conductionVelocity,
-	          refractoryPeriod,
-	          heartRate,
-	        },
-	      });
+        <Suspense fallback={null}>
+          <HeartMesh />
+        </Suspense>
 
-	      engineRef.current = engine;
-	      engine.start();
-	      setStatus('running');
-	    } catch (err) {
-	      console.error('Failed to initialize simulation engine:', err);
-	      setStatus('error');
-	    }
+        <OrbitControls
+          enablePan
+          enableZoom
+          enableRotate
+          minDistance={0.5}
+          maxDistance={8}
+        />
+      </Canvas>
 
-	    const handleResize = () => resizeCanvas();
-	    window.addEventListener('resize', handleResize);
-
-	    return () => {
-	      window.removeEventListener('resize', handleResize);
-	      engineRef.current?.dispose();
-	      engineRef.current = null;
-	    };
-	  }, []);
-
-	  // Update simulation uniforms when store values change
-	  useEffect(() => {
-	    engineRef.current?.setUniforms({
-	      conductionVelocity,
-	      refractoryPeriod,
-	      heartRate,
-	    });
-	  }, [conductionVelocity, refractoryPeriod, heartRate]);
-
-	  return (
-	    <div
-	      style={{
-	        flex: 1,
-	        background: '#0a0a1a',
-	        display: 'flex',
-	        flexDirection: 'column',
-	        alignItems: 'center',
-	        justifyContent: 'center',
-	        position: 'relative',
-	      }}
-	    >
-	      <canvas
-	        ref={canvasRef}
-	        style={{
-	          width: '100%',
-	          height: '100%',
-	          display: 'block',
-	        }}
-	      />
-	      {/* Status overlay */}
-	      <div
-	        style={{
-	          position: 'absolute',
-	          top: 8,
-	          left: 8,
-	          fontSize: '0.75rem',
-	          color: '#666',
-	          fontFamily: 'monospace',
-	        }}
-	      >
-	        {status === 'running' && `Aliev-Panfilov — Frame ${frame} — ${GRID_RESOLUTION}³ voxels`}
-	        {status === 'initializing' && 'Initializing WebGL 2.0...'}
-	        {status === 'error' && 'WebGL 2.0 Error — Check console'}
-	      </div>
-	    </div>
-	  );
-	};
+      <div
+        style={{
+          position: 'absolute',
+          top: 8,
+          left: 8,
+          fontSize: '0.7rem',
+          color: '#555',
+          fontFamily: 'monospace',
+          pointerEvents: 'none',
+          userSelect: 'none',
+        }}
+      >
+        3D Heart View — drag to rotate · scroll to zoom
+      </div>
+    </div>
+  );
+};
