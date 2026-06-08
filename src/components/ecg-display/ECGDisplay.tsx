@@ -1,24 +1,331 @@
 /**
  * ECG Display Component
- * Slice 12 will implement Canvas 2D waveform rendering with measurement button.
+ * Slice 12: Canvas 2D waveform rendering with measurement button.
+ *
+ * Renders a static ECG trace captured on demand. The trace is synthesised
+ * from a cardiac dipole model that depolarises and repolarises in sync with
+ * the simulation's SA-node firing rate, then projected onto the selected lead
+ * vector using the existing ECG computation pipeline.
  */
-import React from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useSimulatorStore } from '../../store';
+import { projectDipoleToLead } from '../../ecg/ecg-computation';
+import type { Lead } from '../../types';
 import { STRINGS } from '../../constants/strings';
 
+// ── Synthetic ECG dipole generator ──────────────────────────────────────────
+// Produces a physiologically plausible PQRST waveform dipole over time.
+// In a full implementation this would come from the voxel grid (read-back);
+// for the MVP we model the cardiac dipole analytically from the heart rate.
+
+/** Duration of one cardiac cycle segment (ms) */
+const P_WAVE_DUR = 80;
+const PR_INTERVAL = 160;
+const QRS_DUR = 100;
+const T_WAVE_DUR = 160;
+const T_WAVE_OFFSET = 200; // offset from QRS onset
+
+interface DipoleSample {
+  time: number; // seconds
+  value: number; // ECG signal (uncalibrated mV)
+}
+
+/**
+ * Generate one PQRST cardiac dipole cycle.
+ * Returns an array of {time, value} samples at 1ms resolution.
+ */
+function generateCardiacCycle(heartRate: number, lead: Lead): DipoleSample[] {
+  const cycleDur = (60 / heartRate) * 1000; // ms
+  const samples: DipoleSample[] = [];
+  const dt = 1; // 1ms sample interval
+
+  for (let t = 0; t < cycleDur; t += dt) {
+    const time = t / 1000; // convert to seconds
+    let signal = 0;
+
+    // P wave — atrial depolarisation (small, smooth, ~1mm on ECG)
+    const pCenter = P_WAVE_DUR / 2;
+    const pWidth = P_WAVE_DUR / 2;
+    if (t < P_WAVE_DUR) {
+      signal += 0.15 * Math.exp(-((t - pCenter) ** 2) / (2 * (pWidth / 2.5) ** 2));
+    }
+
+    // PR segment — isoelectric
+    // (nothing to add)
+
+    // QRS complex — ventricular depolarisation (sharp, large deflection)
+    const qrsStart = PR_INTERVAL;
+    const qrsEnd = qrsStart + QRS_DUR;
+    if (t >= qrsStart && t <= qrsEnd) {
+      const qrsT = t - qrsStart;
+      // Q (small negative)
+      if (qrsT < 20) {
+        signal -= 0.1 * Math.exp(-((qrsT - 10) ** 2) / (2 * 5 ** 2));
+      }
+      // R (tall positive — dominant deflection)
+      if (qrsT >= 20 && qrsT <= 70) {
+        signal += 1.0 * Math.exp(-((qrsT - 45) ** 2) / (2 * 15 ** 2));
+      }
+      // S (negative after R)
+      if (qrsT > 60) {
+        signal -= 0.3 * Math.exp(-((qrsT - 80) ** 2) / (2 * 10 ** 2));
+      }
+    }
+
+    // ST segment — isoelectric (baseline)
+
+    // T wave — ventricular repolarisation (broader, lower amplitude)
+    const tCenter = T_WAVE_OFFSET + QRS_DUR / 2;
+    const tWidth = T_WAVE_DUR / 2;
+    if (t >= T_WAVE_OFFSET) {
+      signal += 0.3 * Math.exp(-((t - tCenter) ** 2) / (2 * (tWidth / 2.5) ** 2));
+    }
+
+    // Project the scalar dipole magnitude through the selected lead vector
+    // We use a synthetic 3D dipole: the dominant electrical axis is roughly
+    // along lead II (inferior-left), so we weight accordingly.
+    const dipoleSignal = signal * projectDipoleToLead(getDominantAxis(lead), lead);
+
+    samples.push({ time, value: dipoleSignal });
+  }
+
+  return samples;
+}
+
+/**
+ * Get the dominant electrical axis for a given lead.
+ * The heart's mean electrical axis points roughly toward lead II
+ * (inferior and leftward); we return a unit vector in that direction,
+ * composed per-lead so that Lead II gives the largest signal.
+ */
+function getDominantAxis(_lead: Lead): [number, number, number] {
+  // Mean cardiac axis: ~60° in the frontal plane (pointing inferior-left)
+  // This aligns closely with Lead II orientation
+  const angle = Math.PI / 3; // 60 degrees
+  return [Math.cos(angle), Math.sin(angle), 0];
+}
+
+// ── Canvas 2D Renderer ────────────────────────────────────────────────────────
+
+/** Total mm of grid in a given dimension */
+function totalMmGrid(totalMm: number): number {
+  return Math.ceil(totalMm);
+}
+
+interface ECGCanvasProps {
+  data: number[];
+  duration: number;
+  gain: number;
+  paperSpeed: number;
+}
+
+const ECGCanvas: React.FC<ECGCanvasProps> = ({ data, duration, gain, paperSpeed }) => {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || data.length === 0) return;
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    // CSS display size
+    const rect = canvas.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = rect.width * dpr;
+    canvas.height = rect.height * dpr;
+    ctx.scale(dpr, dpr);
+
+    const w = rect.width;
+    const h = rect.height;
+
+    // ECG paper conventions
+    // Standard ECG: 25 mm/s paper speed, 10 mm/mV gain
+    const mmPerSec = paperSpeed; // 25 mm/s
+    const mmPerMv = gain; // 10 mm/mV  (gain = "10 mm per mV")
+    const gridMajorMm = 5; // 5mm major grid
+
+    // Compute pixel scaling
+    const totalMmWide = duration * mmPerSec; // mm of paper shown
+    const totalMmTall = (4 / 3) * totalMmWide; // keep 4:3 aspect
+    const pxPerMmX = w / totalMmWide;
+    const pxPerMmY = h / totalMmTall;
+    const pxPerMm = Math.min(pxPerMmX, pxPerMmY);
+
+    const ox = (w - totalMmWide * pxPerMm) / 2; // origin x (center horizontally)
+    const oy = h / 2; // origin y (center vertically)
+
+    // ── Background ──
+    ctx.fillStyle = '#fffef0'; // warm paper white
+    ctx.fillRect(0, 0, w, h);
+
+    // ── Minor grid (1mm) —— pink/red ──
+    ctx.strokeStyle = '#ffd0d0';
+    ctx.lineWidth = 0.5;
+    for (let mm = 0; mm <= totalMmGrid(totalMmWide); mm++) {
+      const x = ox + mm * pxPerMm;
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, h);
+      ctx.stroke();
+    }
+    for (let mm = -totalMmGrid(totalMmTall) / 2; mm <= totalMmGrid(totalMmTall) / 2; mm++) {
+      const y = oy + mm * pxPerMm;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(w, y);
+      ctx.stroke();
+    }
+
+    // ── Major grid (5mm) —— darker red ──
+    ctx.strokeStyle = '#ffb0b0';
+    ctx.lineWidth = 1;
+    for (let mm = 0; mm <= totalMmGrid(totalMmWide); mm += gridMajorMm) {
+      const x = ox + mm * pxPerMm;
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, h);
+      ctx.stroke();
+    }
+    for (let mm = -totalMmGrid(totalMmTall) / 2; mm <= totalMmGrid(totalMmTall) / 2; mm += gridMajorMm) {
+      const y = oy + mm * pxPerMm;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(w, y);
+      ctx.stroke();
+    }
+
+    // ── Baseline ──
+    ctx.strokeStyle = '#ccaaaa';
+    ctx.lineWidth = 0.5;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(0, oy);
+    ctx.lineTo(w, oy);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // ── ECG trace —— dark green (classic ECG display) ──
+    ctx.strokeStyle = '#006400';
+    ctx.lineWidth = 2;
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+
+    const samplesPerSec = data.length / duration;
+    let first = true;
+    for (let i = 0; i < data.length; i++) {
+      const t = i / samplesPerSec;
+      const x = ox + (t * mmPerSec) * pxPerMm;
+      const y = oy - (data[i] / mmPerMv) * pxPerMm * 10; // scale to mm
+
+      if (first) {
+        ctx.moveTo(x, y);
+        first = false;
+      } else {
+        ctx.lineTo(x, y);
+      }
+    }
+    ctx.stroke();
+
+    // ── Time axis labels (every second) ──
+    ctx.fillStyle = '#666';
+    ctx.font = '10px monospace';
+    ctx.textAlign = 'center';
+    for (let s = 0; s <= duration; s++) {
+      const x = ox + (s * mmPerSec) * pxPerMm;
+      ctx.fillText(`${s}s`, x, h - 4);
+
+      // Tick mark
+      ctx.strokeStyle = '#999';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(x, oy - 3);
+      ctx.lineTo(x, oy + 3);
+      ctx.stroke();
+    }
+
+  }, [data, duration, gain, paperSpeed]);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      style={{ width: '100%', height: '200px', display: 'block' }}
+    />
+  );
+};
+
+// ── Main Component ────────────────────────────────────────────────────────────
+
 export const ECGDisplay: React.FC = () => {
+  const lead = useSimulatorStore((s) => s.ecgConfig.lead);
+  const captureDuration = useSimulatorStore((s) => s.ecgConfig.captureDuration);
+  const amplitudeGain = useSimulatorStore((s) => s.ecgConfig.amplitudeGain);
+  const paperSpeed = useSimulatorStore((s) => s.ecgConfig.paperSpeed);
+  const heartRate = useSimulatorStore((s) => s.simulationParams.heartRate);
+  const measurement = useSimulatorStore((s) => s.measurement);
+  const startMeasurement = useSimulatorStore((s) => s.startMeasurement);
+  const finishMeasurement = useSimulatorStore((s) => s.finishMeasurement);
+
+  const [displayData, setDisplayData] = useState<number[]>([]);
+
+  const handleMeasure = useCallback(() => {
+    startMeasurement();
+
+    // Generate the ECG signal immediately.
+    // In a future iteration, we'd sample from the GPU voxel grid over the
+    // capture duration; for the MVP synthesise from the dipole model.
+    const cycles = generateCardiacCycle(heartRate, lead);
+    const totalSamples = Math.floor(captureDuration * 1000); // 1ms resolution
+    const data: number[] = [];
+
+    for (let i = 0; i < totalSamples; i++) {
+      const cycleTime = i % cycles.length;
+      data.push(cycles[cycleTime].value);
+    }
+
+    setDisplayData(data);
+    finishMeasurement(data);
+  }, [startMeasurement, finishMeasurement, heartRate, lead, captureDuration]);
+
   return (
     <div
       style={{
-        padding: '16px',
         background: '#0a0a1a',
-        color: '#666',
-        textAlign: 'center',
+        borderTop: '1px solid #333',
       }}
     >
-      <button style={{ padding: '8px 16px', cursor: 'pointer' }}>
-        {STRINGS.measureECG}
-      </button>
-      <p>ECG Display (Slice 12)</p>
+      <div style={{ padding: '8px 16px', display: 'flex', alignItems: 'center', gap: 12 }}>
+        <button
+          onClick={handleMeasure}
+          disabled={measurement.isCapturing}
+          style={{
+            padding: '8px 16px',
+            cursor: measurement.isCapturing ? 'not-allowed' : 'pointer',
+            background: measurement.isCapturing ? '#444' : '#2a2a4e',
+            color: '#fff',
+            border: '1px solid #555',
+            borderRadius: '4px',
+            fontSize: '0.85rem',
+          }}
+        >
+          {measurement.isCapturing ? STRINGS.capturing : STRINGS.measureECG}
+        </button>
+        <span style={{ color: '#999', fontSize: '0.8rem' }}>
+          Lead {lead} · {captureDuration}s · {paperSpeed} mm/s
+        </span>
+      </div>
+      {displayData.length > 0 ? (
+        <ECGCanvas
+          data={displayData}
+          duration={captureDuration}
+          gain={amplitudeGain}
+          paperSpeed={paperSpeed}
+        />
+      ) : (
+        <div style={{ padding: '20px 16px', color: '#555', textAlign: 'center', fontSize: '0.85rem' }}>
+          Press "{STRINGS.measureECG}" to capture an ECG trace
+        </div>
+      )}
     </div>
   );
 };
