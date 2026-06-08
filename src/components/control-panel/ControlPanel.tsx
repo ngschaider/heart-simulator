@@ -9,7 +9,7 @@
 import React from 'react';
 import { useSimulatorStore } from '../../store';
 import { STRINGS } from '../../constants/strings';
-import { ALL_LEADS } from '../../constants/simulation';
+import { ALL_LEADS, PREDEFINED_BLOCK_REGIONS } from '../../constants/simulation';
 import type { Lead } from '../../types';
 
 // ── SliderRow ────────────────────────────────────────────────────────────────
@@ -116,6 +116,32 @@ const selectStyle: React.CSSProperties = {
   outline: 'none',
 };
 
+const blockButtonActiveStyle: React.CSSProperties = {
+  width: '100%',
+  padding: '8px 10px',
+  background: '#7c2d2d',
+  color: '#ffcccc',
+  border: '1px solid #c0392b',
+  borderRadius: '4px',
+  fontSize: '0.82rem',
+  cursor: 'pointer',
+  textAlign: 'left',
+  marginBottom: '6px',
+};
+
+const blockButtonInactiveStyle: React.CSSProperties = {
+  ...blockButtonActiveStyle,
+  background: '#1a1a2e',
+  color: '#999',
+  border: '1px solid #333',
+};
+
+const BLOCK_LABELS: Record<string, string> = {
+  'av-node':      STRINGS.avNode,
+  'left-bundle':  STRINGS.leftBundle,
+  'right-bundle': STRINGS.rightBundle,
+};
+
 // ── ControlPanel ─────────────────────────────────────────────────────────────
 
 export const ControlPanel: React.FC = () => {
@@ -124,12 +150,25 @@ export const ControlPanel: React.FC = () => {
   );
   const heartRate = useSimulatorStore((s) => s.simulationParams.heartRate);
   const lead = useSimulatorStore((s) => s.ecgConfig.lead);
+  const blockRegions = useSimulatorStore((s) => s.blockRegions);
 
   const setConductionVelocity = useSimulatorStore(
     (s) => s.setConductionVelocity
   );
   const setHeartRate = useSimulatorStore((s) => s.setHeartRate);
   const setLead = useSimulatorStore((s) => s.setLead);
+  const addBlockRegion = useSimulatorStore((s) => s.addBlockRegion);
+  const removeBlockRegion = useSimulatorStore((s) => s.removeBlockRegion);
+
+  const toggleBlock = (id: string) => {
+    const isActive = blockRegions.some((r) => r.id === id);
+    if (isActive) {
+      removeBlockRegion(id);
+    } else {
+      const template = PREDEFINED_BLOCK_REGIONS.find((r) => r.id === id);
+      if (template) addBlockRegion({ ...template });
+    }
+  };
 
   return (
     <div style={{ padding: '16px', color: '#fff', background: '#1a1a2e' }}>
@@ -172,6 +211,23 @@ export const ControlPanel: React.FC = () => {
             </option>
           ))}
         </select>
+      </div>
+
+      {/* Conduction Blocks */}
+      <div style={sectionStyle}>
+        <div style={sectionTitleStyle}>{STRINGS.blockRegions}</div>
+        {PREDEFINED_BLOCK_REGIONS.map((block) => {
+          const isActive = blockRegions.some((r) => r.id === block.id);
+          return (
+            <button
+              key={block.id}
+              onClick={() => toggleBlock(block.id)}
+              style={isActive ? blockButtonActiveStyle : blockButtonInactiveStyle}
+            >
+              {isActive ? '✕ ' : '+ '}{BLOCK_LABELS[block.id] ?? block.id}
+            </button>
+          );
+        })}
       </div>
     </div>
   );

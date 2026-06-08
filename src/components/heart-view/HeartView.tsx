@@ -221,6 +221,7 @@ export const HeartView: React.FC<{ sliceCanvasRef?: React.RefObject<HTMLCanvasEl
   const refractoryPeriod = useSimulatorStore((s) => s.simulationParams.refractoryPeriod);
   const heartRate = useSimulatorStore((s) => s.simulationParams.heartRate);
   const isRunning = useSimulatorStore((s) => s.isRunning);
+  const blockRegions = useSimulatorStore((s) => s.blockRegions);
 
   // Initialize simulation engine + voxelize heart mesh
   useEffect(() => {
@@ -255,6 +256,11 @@ export const HeartView: React.FC<{ sliceCanvasRef?: React.RefObject<HTMLCanvasEl
   useEffect(() => {
     engineRef.current?.setUniforms({ conductionVelocity, refractoryPeriod, heartRate });
   }, [conductionVelocity, refractoryPeriod, heartRate]);
+
+  // Forward block region changes to the simulation engine
+  useEffect(() => {
+    engineRef.current?.setBlockRegions(blockRegions);
+  }, [blockRegions]);
 
   // Pause / resume in sync with the store's isRunning flag
   useEffect(() => {

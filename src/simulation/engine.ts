@@ -76,6 +76,12 @@
 	  // Voxel mask — 1 = inside heart tissue, 0 = outside (same atlas layout as state)
 	  private maskTexture: WebGLTexture | null = null;
 
+	  // Base mask from voxelization (0/1 per voxel, flat 3D layout)
+	  private baseMask: Uint8Array | null = null;
+
+	  // Block regions currently applied on top of the base mask
+	  private storedBlocks: Array<{ position: [number, number, number]; radius: number; conductivity: number }> = [];
+
 	  // Shader programs
 	  private testProgram: WebGLProgram | null = null;
 	  private copyProgram: WebGLProgram | null = null;
@@ -450,14 +456,51 @@
 	  }
 
 	  /**
-	   * Upload a voxel mask to the GPU. mask[x + y*g + z*g²] = 1 means inside tissue.
-	   * Converts from flat-array layout to the same 2D atlas layout as the state texture.
+	   * Upload a voxel mask from voxelization. mask[x + y*g + z*g²] = 1 means inside tissue.
+	   * Stores the base mask and recomputes the combined GPU mask (base + current block regions).
 	   */
 	  setMask(mask: Uint8Array): void {
+	    this.baseMask = new Uint8Array(mask);
+	    this.uploadCombinedMask();
+	  }
+
+	  /**
+	   * Update which block regions suppress conduction. Each region's voxels within its sphere
+	   * are zeroed in the mask so the AP shader treats them as non-conducting tissue.
+	   */
+	  setBlockRegions(regions: Array<{ position: [number, number, number]; radius: number; conductivity: number }>): void {
+	    this.storedBlocks = regions;
+	    if (this.baseMask) this.uploadCombinedMask();
+	  }
+
+	  /**
+	   * Combine the base tissue mask with active block regions and upload to GPU.
+	   */
+	  private uploadCombinedMask(): void {
 	    const gl = this.gl;
 	    const g = this.gridResolution;
 	    const w = this.atlasWidth;
 	    const h = this.atlasHeight;
+
+	    const base = this.baseMask ?? new Uint8Array(g * g * g).fill(1);
+	    const combined = new Uint8Array(base.length);
+	    combined.set(base);
+
+	    for (const region of this.storedBlocks) {
+	      if (region.conductivity >= 1) continue;
+	      const [cx, cy, cz] = region.position;
+	      const r2 = region.radius * region.radius;
+	      for (let z = 0; z < g; z++) {
+	        for (let y = 0; y < g; y++) {
+	          for (let x = 0; x < g; x++) {
+	            const dx = x - cx, dy = y - cy, dz = z - cz;
+	            if (dx * dx + dy * dy + dz * dz <= r2) {
+	              combined[x + y * g + z * g * g] = 0;
+	            }
+	          }
+	        }
+	      }
+	    }
 
 	    const atlasData = new Uint8Array(w * h);
 	    for (let z = 0; z < g; z++) {
@@ -467,7 +510,7 @@
 	        for (let x = 0; x < g; x++) {
 	          const pixX = x + tileX * g;
 	          const pixY = y + tileY * g;
-	          atlasData[pixX + pixY * w] = mask[x + y * g + z * g * g] ? 255 : 0;
+	          atlasData[pixX + pixY * w] = combined[x + y * g + z * g * g] ? 255 : 0;
 	        }
 	      }
 	    }
