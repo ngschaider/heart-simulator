@@ -594,7 +594,21 @@
 	    this.swap();
 	  }
 
-	  // ─── Cleanup ───────────────────────────────────────────────────────
+	  // ─── Excitation Readback ───────────────────────────────────────────
+
+  /**
+   * Read the current projection frame into a pre-allocated RGBA8 buffer.
+   * The projection canvas is 128×128; buffer must be 128×128×4 = 65536 bytes.
+   * Pixel (px, py) stores the max-intensity Z-projection color at voxel column (x=px, y=py).
+   * py=0 is the bottom of the canvas (lowest Y voxel), matching gl.readPixels layout.
+   */
+  readProjectionInto(buffer: Uint8Array): void {
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.readPixels(0, 0, this.canvas.width, this.canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, buffer);
+  }
+
+  // ─── Cleanup ───────────────────────────────────────────────────────
 
 	  /**
 	   * Release all GPU resources. Call when the engine is no longer needed.
