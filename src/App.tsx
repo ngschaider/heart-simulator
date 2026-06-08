@@ -1,4 +1,5 @@
 import './App.css';
+import { useRef } from 'react';
 import { HeartView } from './components/heart-view/HeartView';
 import { SliceView } from './components/slice-view/SliceView';
 import { ECGDisplay } from './components/ecg-display/ECGDisplay';
@@ -6,6 +7,8 @@ import { ControlPanel } from './components/control-panel/ControlPanel';
 import { STRINGS } from './constants/strings';
 
 function App() {
+  const sliceCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
   return (
     <div style={styles.root}>
       <header style={styles.header}>
@@ -17,8 +20,8 @@ function App() {
         </aside>
         <div style={styles.visualization}>
           <div style={styles.dualView}>
-            <HeartView />
-            <SliceView />
+            <HeartView sliceCanvasRef={sliceCanvasRef} />
+            <SliceView sliceCanvasRef={sliceCanvasRef} />
           </div>
           <ECGDisplay />
         </div>

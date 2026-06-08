@@ -128,13 +128,16 @@ function HeartMesh({
  * Every 4 R3F frames: calls engine.renderSlice() to run the GPU slice shader,
  * reads back the 128×128 RGBA result, flips Y for canvas convention, and
  * uploads to a CanvasTexture displayed on a semi-transparent PlaneGeometry.
+ * The same canvas is exposed via sliceCanvasRef so SliceView can mirror it.
  */
 function SlicingPlane({
   engineRef,
   bboxRef,
+  sliceCanvasRef,
 }: {
   engineRef: React.RefObject<SimulationEngine | null>;
   bboxRef: React.RefObject<BboxInfo | null>;
+  sliceCanvasRef?: React.RefObject<HTMLCanvasElement | null>;
 }) {
   const slicingPlane = useSimulatorStore((s) => s.slicingPlane);
   const sliceBuffer = useRef(new Uint8Array(128 * 128 * 4));
@@ -146,6 +149,9 @@ function SlicingPlane({
     c.height = 128;
     return c;
   }, []);
+
+  // Expose the slice canvas to the sibling SliceView
+  if (sliceCanvasRef) sliceCanvasRef.current = canvas;
 
   const texture = useMemo(() => new THREE.CanvasTexture(canvas), [canvas]);
 
@@ -204,7 +210,9 @@ function SlicingPlane({
   );
 }
 
-export const HeartView: React.FC = () => {
+export const HeartView: React.FC<{ sliceCanvasRef?: React.RefObject<HTMLCanvasElement | null> }> = ({
+  sliceCanvasRef,
+}) => {
   const simCanvasRef = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef<SimulationEngine | null>(null);
   const bboxRef = useRef<BboxInfo | null>(null);
@@ -301,7 +309,7 @@ export const HeartView: React.FC = () => {
 
         <Suspense fallback={null}>
           <HeartMesh engineRef={engineRef} bboxRef={bboxRef} />
-          <SlicingPlane engineRef={engineRef} bboxRef={bboxRef} />
+          <SlicingPlane engineRef={engineRef} bboxRef={bboxRef} sliceCanvasRef={sliceCanvasRef} />
         </Suspense>
 
         <OrbitControls enablePan enableZoom enableRotate minDistance={0.5} maxDistance={8} />
