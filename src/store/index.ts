@@ -157,6 +157,7 @@ export const useSimulatorStore = create<SimulatorState>((set) => ({
   loadPreset: (params, plane) =>
     set((state) => ({
       simulationParams: { ...state.simulationParams, ...params },
+      blockRegions: params.blockRegions !== undefined ? params.blockRegions : state.blockRegions,
       slicingPlane: plane
         ? { ...state.slicingPlane, ...plane }
         : state.slicingPlane,

@@ -6,10 +6,10 @@
  * plus a lead selector dropdown. Changes propagate to the simulation
  * and ECG display in real time via the store.
  */
-import React from 'react';
+import React, { useState } from 'react';
 import { useSimulatorStore } from '../../store';
 import { STRINGS } from '../../constants/strings';
-import { ALL_LEADS, DEFAULT_SLICING_PLANE, PREDEFINED_BLOCK_REGIONS } from '../../constants/simulation';
+import { ALL_LEADS, DEFAULT_SLICING_PLANE, PREDEFINED_BLOCK_REGIONS, PRESETS } from '../../constants/simulation';
 import type { Lead } from '../../types';
 
 // ── SliderRow ────────────────────────────────────────────────────────────────
@@ -163,6 +163,8 @@ const sliceOrientationButtonStyle: React.CSSProperties = {
 // ── ControlPanel ─────────────────────────────────────────────────────────────
 
 export const ControlPanel: React.FC = () => {
+  const [selectedPresetId, setSelectedPresetId] = useState('');
+
   const conductionVelocity = useSimulatorStore(
     (s) => s.simulationParams.conductionVelocity
   );
@@ -179,6 +181,15 @@ export const ControlPanel: React.FC = () => {
   const resetSlicingPlane = useSimulatorStore((s) => s.resetSlicingPlane);
   const addBlockRegion = useSimulatorStore((s) => s.addBlockRegion);
   const removeBlockRegion = useSimulatorStore((s) => s.removeBlockRegion);
+  const loadPreset = useSimulatorStore((s) => s.loadPreset);
+
+  const handlePresetChange = (id: string) => {
+    setSelectedPresetId(id);
+    const preset = PRESETS.find((p) => p.id === id);
+    if (preset) {
+      loadPreset(preset.params, preset.slicingPlane);
+    }
+  };
 
   const toggleBlock = (id: string) => {
     const isActive = blockRegions.some((r) => r.id === id);
@@ -192,6 +203,23 @@ export const ControlPanel: React.FC = () => {
 
   return (
     <div style={{ padding: '16px', color: '#fff', background: '#1a1a2e' }}>
+      {/* Presets */}
+      <div style={sectionStyle}>
+        <div style={sectionTitleStyle}>{STRINGS.presets}</div>
+        <select
+          value={selectedPresetId}
+          onChange={(e) => handlePresetChange(e.target.value)}
+          style={selectStyle}
+        >
+          <option value="">{STRINGS.selectPreset}</option>
+          {PRESETS.map((preset) => (
+            <option key={preset.id} value={preset.id}>
+              {STRINGS[preset.nameKey as keyof typeof STRINGS]}
+            </option>
+          ))}
+        </select>
+      </div>
+
       {/* Simulation Parameters */}
       <div style={sectionStyle}>
         <div style={sectionTitleStyle}>Parameters</div>

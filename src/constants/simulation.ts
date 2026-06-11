@@ -1,6 +1,6 @@
 // Default simulation constants
 
-import type { SimulationParams, SlicingPlane, ECGConfig, Lead, BlockRegion } from '../types';
+import type { SimulationParams, SlicingPlane, ECGConfig, Lead, BlockRegion, Preset } from '../types';
 
 export const GRID_RESOLUTION = 128;
 
@@ -37,3 +37,81 @@ export const PREDEFINED_BLOCK_REGIONS: ReadonlyArray<BlockRegion> = [
   { id: 'left-bundle',  position: [48, 44, 58], radius: 5, conductivity: 0 },
   { id: 'right-bundle', position: [76, 44, 68], radius: 5, conductivity: 0 },
 ] as const;
+
+const AV_NODE_BLOCK: BlockRegion = { id: 'av-node', position: [64, 58, 64], radius: 6, conductivity: 0 };
+const LEFT_BUNDLE_BLOCK: BlockRegion = { id: 'left-bundle', position: [48, 44, 58], radius: 5, conductivity: 0 };
+
+export const PRESETS: ReadonlyArray<Preset> = [
+  {
+    id: 'normal-sinus-rhythm',
+    nameKey: 'normalSinusRhythm',
+    descriptionKey: 'normalSinusRhythmDesc',
+    params: { conductionVelocity: 700, heartRate: 72, refractoryPeriod: 250, blockRegions: [], ectopicSites: [] },
+  },
+  {
+    id: 'atrial-fibrillation',
+    nameKey: 'atrialFibrillation',
+    descriptionKey: 'atrialFibrillationDesc',
+    params: { conductionVelocity: 700, heartRate: 160, refractoryPeriod: 120, blockRegions: [], ectopicSites: [] },
+  },
+  {
+    id: 'ventricular-tachycardia',
+    nameKey: 'ventricularTachycardia',
+    descriptionKey: 'ventricularTachycardiaDesc',
+    params: { conductionVelocity: 700, heartRate: 180, refractoryPeriod: 200, blockRegions: [], ectopicSites: [] },
+  },
+  {
+    id: 'first-degree-av-block',
+    nameKey: 'firstDegreeAVBlock',
+    descriptionKey: 'firstDegreeAVBlockDesc',
+    params: { conductionVelocity: 400, heartRate: 72, refractoryPeriod: 280, blockRegions: [], ectopicSites: [] },
+  },
+  {
+    id: 'second-degree-av-block-type-i',
+    nameKey: 'secondDegreeAVBlockTypeI',
+    descriptionKey: 'secondDegreeAVBlockTypeIDesc',
+    params: { conductionVelocity: 500, heartRate: 65, refractoryPeriod: 300, blockRegions: [], ectopicSites: [] },
+  },
+  {
+    id: 'second-degree-av-block-type-ii',
+    nameKey: 'secondDegreeAVBlockTypeII',
+    descriptionKey: 'secondDegreeAVBlockTypeIIDesc',
+    params: {
+      conductionVelocity: 700,
+      heartRate: 60,
+      refractoryPeriod: 300,
+      blockRegions: [{ ...AV_NODE_BLOCK, radius: 4 }],
+      ectopicSites: [],
+    },
+  },
+  {
+    id: 'third-degree-av-block',
+    nameKey: 'thirdDegreeAVBlock',
+    descriptionKey: 'thirdDegreeAVBlockDesc',
+    params: {
+      conductionVelocity: 500,
+      heartRate: 40,
+      refractoryPeriod: 350,
+      blockRegions: [AV_NODE_BLOCK],
+      ectopicSites: [],
+    },
+  },
+  {
+    id: 'left-bundle-branch-block',
+    nameKey: 'leftBundleBranchBlock',
+    descriptionKey: 'leftBundleBranchBlockDesc',
+    params: {
+      conductionVelocity: 700,
+      heartRate: 72,
+      refractoryPeriod: 260,
+      blockRegions: [LEFT_BUNDLE_BLOCK],
+      ectopicSites: [],
+    },
+  },
+  {
+    id: 'wpw-syndrome',
+    nameKey: 'wpwSyndrome',
+    descriptionKey: 'wpwSyndromeDesc',
+    params: { conductionVelocity: 1200, heartRate: 90, refractoryPeriod: 140, blockRegions: [], ectopicSites: [] },
+  },
+];
