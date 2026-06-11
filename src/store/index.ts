@@ -4,6 +4,7 @@ import type {
   SlicingPlane,
   ECGConfig,
   Lead,
+  LeadMode,
   MeasurementState,
   BlockRegion,
   EctopicSite,
@@ -12,6 +13,7 @@ import {
   DEFAULT_SIMULATION_PARAMS,
   DEFAULT_SLICING_PLANE,
   DEFAULT_ECG_CONFIG,
+  LEAD_MODES,
 } from '../constants/simulation';
 
 export interface SimulatorState {
@@ -43,6 +45,7 @@ export interface SimulatorState {
   ecgConfig: ECGConfig;
   setECGConfig: (config: Partial<ECGConfig>) => void;
   setLead: (lead: Lead) => void;
+  setLeadMode: (mode: LeadMode) => void;
 
   // Measurement state
   measurement: MeasurementState;
@@ -125,6 +128,17 @@ export const useSimulatorStore = create<SimulatorState>((set) => ({
     set((state) => ({
       ecgConfig: { ...state.ecgConfig, lead },
     })),
+  setLeadMode: (mode) =>
+    set((state) => {
+      const modeConfig = LEAD_MODES.find((m) => m.id === mode);
+      return {
+        ecgConfig: {
+          ...state.ecgConfig,
+          leadMode: mode,
+          lead: modeConfig ? modeConfig.primaryLead : state.ecgConfig.lead,
+        },
+      };
+    }),
 
   // Measurement state
   measurement: {

@@ -18,8 +18,8 @@ export const STRINGS = {
   bpm: 'BPM',
   ms: 'ms',
 
-  // Lead Selector
-  leadSelector: 'ECG Lead',
+  // Lead Mode Selector
+  leadModeSelector: 'ECG Mode',
 
   // Measurement
   measureECG: 'Measure ECG',

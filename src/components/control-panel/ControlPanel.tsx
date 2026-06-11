@@ -9,8 +9,8 @@
 import React, { useState } from 'react';
 import { useSimulatorStore } from '../../store';
 import { STRINGS } from '../../constants/strings';
-import { ALL_LEADS, DEFAULT_SLICING_PLANE, PREDEFINED_BLOCK_REGIONS, PRESETS } from '../../constants/simulation';
-import type { Lead } from '../../types';
+import { DEFAULT_SLICING_PLANE, PREDEFINED_BLOCK_REGIONS, PRESETS, LEAD_MODES } from '../../constants/simulation';
+import type { LeadMode } from '../../types';
 
 // ── SliderRow ────────────────────────────────────────────────────────────────
 
@@ -169,7 +169,7 @@ export const ControlPanel: React.FC = () => {
     (s) => s.simulationParams.conductionVelocity
   );
   const heartRate = useSimulatorStore((s) => s.simulationParams.heartRate);
-  const lead = useSimulatorStore((s) => s.ecgConfig.lead);
+  const leadMode = useSimulatorStore((s) => s.ecgConfig.leadMode);
   const blockRegions = useSimulatorStore((s) => s.blockRegions);
   const isRunning = useSimulatorStore((s) => s.isRunning);
 
@@ -177,7 +177,7 @@ export const ControlPanel: React.FC = () => {
     (s) => s.setConductionVelocity
   );
   const setHeartRate = useSimulatorStore((s) => s.setHeartRate);
-  const setLead = useSimulatorStore((s) => s.setLead);
+  const setLeadMode = useSimulatorStore((s) => s.setLeadMode);
   const toggleRunning = useSimulatorStore((s) => s.toggleRunning);
   const setSlicingPlane = useSimulatorStore((s) => s.setSlicingPlane);
   const resetSlicingPlane = useSimulatorStore((s) => s.resetSlicingPlane);
@@ -268,17 +268,17 @@ export const ControlPanel: React.FC = () => {
         />
       </div>
 
-      {/* ECG Lead Selector */}
+      {/* ECG Mode Selector */}
       <div style={sectionStyle}>
-        <div style={sectionTitleStyle}>{STRINGS.leadSelector}</div>
+        <div style={sectionTitleStyle}>{STRINGS.leadModeSelector}</div>
         <select
-          value={lead}
-          onChange={(e) => setLead(e.target.value as Lead)}
+          value={leadMode}
+          onChange={(e) => setLeadMode(e.target.value as LeadMode)}
           style={selectStyle}
         >
-          {ALL_LEADS.map((l) => (
-            <option key={l} value={l}>
-              Lead {l}
+          {LEAD_MODES.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.label}
             </option>
           ))}
         </select>

@@ -39,8 +39,16 @@ export type Lead =
   | 'V5'
   | 'V6';
 
+export type LeadMode =
+  | 'defib-pads'
+  | 'lead-3'
+  | 'lead-12'
+  | 'lead-12-posterior'
+  | 'lewis';
+
 export interface ECGConfig {
   lead: Lead;
+  leadMode: LeadMode;
   amplitudeGain: number; // mm/mV
   paperSpeed: number; // mm/s
   captureDuration: number; // seconds

@@ -1,6 +1,46 @@
 // Default simulation constants
 
-import type { SimulationParams, SlicingPlane, ECGConfig, Lead, BlockRegion, Preset } from '../types';
+import type { SimulationParams, SlicingPlane, ECGConfig, Lead, LeadMode, BlockRegion, Preset } from '../types';
+
+export interface LeadModeConfig {
+  id: LeadMode;
+  label: string;
+  primaryLead: Lead;
+  leads: Lead[];
+}
+
+export const LEAD_MODES: ReadonlyArray<LeadModeConfig> = [
+  {
+    id: 'defib-pads',
+    label: 'Defibrillator Pads',
+    primaryLead: 'II',
+    leads: ['II'],
+  },
+  {
+    id: 'lead-3',
+    label: '3-Lead',
+    primaryLead: 'II',
+    leads: ['I', 'II', 'III'],
+  },
+  {
+    id: 'lead-12',
+    label: '12-Lead',
+    primaryLead: 'II',
+    leads: ['I', 'II', 'III', 'aVR', 'aVL', 'aVF', 'V1', 'V2', 'V3', 'V4', 'V5', 'V6'],
+  },
+  {
+    id: 'lead-12-posterior',
+    label: '12-Lead + Posterior (V7–V9)',
+    primaryLead: 'II',
+    leads: ['I', 'II', 'III', 'aVR', 'aVL', 'aVF', 'V1', 'V2', 'V3', 'V4', 'V5', 'V6'],
+  },
+  {
+    id: 'lewis',
+    label: 'Lewis Leads',
+    primaryLead: 'I',
+    leads: ['I'],
+  },
+] as const;
 
 export const GRID_RESOLUTION = 128;
 
@@ -19,6 +59,7 @@ export const DEFAULT_SLICING_PLANE: SlicingPlane = {
 
 export const DEFAULT_ECG_CONFIG: ECGConfig = {
   lead: 'II',
+  leadMode: 'lead-3',
   amplitudeGain: 10,
   paperSpeed: 25,
   captureDuration: 6,
