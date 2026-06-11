@@ -52,8 +52,10 @@ export const DEFAULT_SIMULATION_PARAMS: SimulationParams = {
   ectopicSites: [],
 };
 
+// Default slice at z=0.035 m — the center of the VH model's z-extent [-0.02, 0.09],
+// placing the first visible cross-section through the mid-ventricular level.
 export const DEFAULT_SLICING_PLANE: SlicingPlane = {
-  point: [0, 0, 0],
+  point: [0, 0, 0.035],
   normal: [0, 0, 1],
 };
 
