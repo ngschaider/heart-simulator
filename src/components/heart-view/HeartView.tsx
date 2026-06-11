@@ -24,6 +24,15 @@ const GRID_SIZE = 128;
 const PADDING = 8;
 const ACTIVE_SIZE = GRID_SIZE - 2 * PADDING; // 112
 
+// Conduction structures in voxel space — same coordinate system as PREDEFINED_BLOCK_REGIONS.
+// SA node position matches the shader's hardcoded stimulation site.
+const CONDUCTION_STRUCTURES = [
+  { id: 'sa-node',      voxel: [64, 80, 64] as [number, number, number], color: '#ffdd00', emissive: '#ffaa00', size: 0.028, label: 'SA' },
+  { id: 'av-node',      voxel: [64, 58, 64] as [number, number, number], color: '#ff8800', emissive: '#ff4400', size: 0.024, label: 'AV' },
+  { id: 'left-bundle',  voxel: [48, 44, 58] as [number, number, number], color: '#00ccff', emissive: '#0088ff', size: 0.020, label: 'LBB' },
+  { id: 'right-bundle', voxel: [76, 44, 68] as [number, number, number], color: '#00ffcc', emissive: '#00bbaa', size: 0.020, label: 'RBB' },
+] as const;
+
 /**
  * Heart mesh with live excitation coloring.
  *
@@ -293,6 +302,40 @@ function SlicingPlane({
   );
 }
 
+/**
+ * Renders small colored sphere markers for SA node, AV node, and bundle branches.
+ * Positions are computed from voxel coords using the same bbox as HeartMesh.
+ */
+function ConductionStructures({ bboxRef }: { bboxRef: React.RefObject<BboxInfo | null> }) {
+  const meshRefs = useRef<(THREE.Mesh | null)[]>(new Array(CONDUCTION_STRUCTURES.length).fill(null));
+
+  useFrame(() => {
+    const bbox = bboxRef.current;
+    if (!bbox) return;
+    CONDUCTION_STRUCTURES.forEach(({ voxel }, i) => {
+      const mesh = meshRefs.current[i];
+      if (!mesh) return;
+      mesh.position.set(
+        bbox.min.x + ((voxel[0] - PADDING) / ACTIVE_SIZE) * bbox.range.x,
+        bbox.min.y + ((voxel[1] - PADDING) / ACTIVE_SIZE) * bbox.range.y,
+        bbox.min.z + ((voxel[2] - PADDING) / ACTIVE_SIZE) * bbox.range.z,
+      );
+      mesh.visible = true;
+    });
+  });
+
+  return (
+    <>
+      {CONDUCTION_STRUCTURES.map(({ id, color, emissive, size }, i) => (
+        <mesh key={id} ref={(el) => { meshRefs.current[i] = el; }} visible={false}>
+          <sphereGeometry args={[size, 12, 8]} />
+          <meshStandardMaterial color={color} emissive={emissive} emissiveIntensity={0.7} roughness={0.3} metalness={0.1} />
+        </mesh>
+      ))}
+    </>
+  );
+}
+
 export const HeartView: React.FC<{ sliceCanvasRef?: React.RefObject<HTMLCanvasElement | null> }> = ({
   sliceCanvasRef,
 }) => {
@@ -400,6 +443,7 @@ export const HeartView: React.FC<{ sliceCanvasRef?: React.RefObject<HTMLCanvasEl
 
         <Suspense fallback={null}>
           <HeartMesh engineRef={engineRef} bboxRef={bboxRef} />
+          <ConductionStructures bboxRef={bboxRef} />
           <SlicingPlane engineRef={engineRef} bboxRef={bboxRef} sliceCanvasRef={sliceCanvasRef} orbitRef={orbitRef} />
         </Suspense>
 
