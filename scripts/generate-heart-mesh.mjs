@@ -45,45 +45,85 @@ function normalize(a) {
  * phi: [0, 2PI] — azimuthal angle around y-axis (0 = +z anterior)
  *
  * Anatomical orientation:
- * +y = superior (toward head)
- * -y = inferior (toward feet)
- * +x = patient's left  |  -x = patient's right
- * +z = anterior (front) |  -z = posterior (back)
+ * +y = superior (toward head)   | -y = inferior (toward feet / apex)
+ * +x = patient's left           | -x = patient's right
+ * +z = anterior (front)         | -z = posterior (back)
+ *
+ * Key landmarks modelled:
+ *   - Atrioventricular (coronary) sulcus separating atria from ventricles
+ *   - Right atrium: right border, slightly anterior (phi ≈ 1.60π)
+ *   - Left atrium: posterior-left face (phi ≈ 0.82π)
+ *   - Right ventricular anterior bulge (phi ≈ 0.15π)
+ *   - Anterior interventricular sulcus (phi ≈ 0.05π)
+ *   - Posterior interventricular sulcus (phi ≈ π)
+ *   - Apex displaced toward patient's left and anteriorly
  */
 function heartSurface(theta, phi) {
-  const aX = 0.40;
-  const aY = 0.55;
-  const aZ = 0.35;
-
+  const PI = Math.PI;
   const sinT = Math.sin(theta);
   const cosT = Math.cos(theta);
   const sinP = Math.sin(phi);
   const cosP = Math.cos(phi);
 
-  let r = 1.0;
+  // Base ellipsoid: widest left-right, tallest superior-inferior, compressed AP
+  const aX = 0.42;
+  const aY = 0.58;
+  const aZ = 0.35;
 
-  // Apical tapering toward inferior (-y)
-  const apexFactor = Math.pow(Math.max(0, -cosT), 0.7);
-  r -= apexFactor * 0.25;
+  // infWeight: 0 at superior pole, 1 at inferior apex (non-zero only below equator)
+  const infWeight = Math.pow(Math.max(0, -cosT), 0.6);
+  // AV groove theta position (~30% down from superior)
+  const avTheta = PI * 0.30;
+  // supWeight: 1 at superior pole, 0 at AV groove level — gates atrial features
+  const supWeight = Math.max(0, 1.0 - theta / avTheta);
 
-  // Apex shifts slightly toward patient's left (+x) and anterior (+z)
-  const apexShiftX = sinT * cosP * apexFactor * 0.30;
+  // ── Apical taper ────────────────────────────────────────────────────────
+  const r_taper = -infWeight * 0.30;
 
-  // Atrial bulges at superior (+y)
-  const atrialBulge = Math.pow(Math.max(0, cosT), 1.5) * 0.15;
+  // ── Atrioventricular (coronary) sulcus ──────────────────────────────────
+  // Circumferential groove encircling the heart at the atria/ventricle junction
+  const r_av = -Math.exp(-Math.pow(theta - avTheta, 2) * 55) * 0.07;
 
-  // Posterior flattening
-  const posteriorFlat = sinP < 0 ? -sinP * 0.08 : 0;
+  // ── Right atrium: right border, slightly anterior ────────────────────────
+  const raPhi = PI * 1.60;
+  const raDiff = Math.min(Math.abs(phi - raPhi), 2 * PI - Math.abs(phi - raPhi));
+  const r_ra = Math.exp(-raDiff * raDiff * 2.8) * supWeight * 0.15;
 
-  // Anterior groove (interventricular sulcus)
-  const anteriorGroove = Math.exp(-Math.pow(phi - Math.PI * 0.5, 2) * 2.0)
-    * sinT * sinT * 0.06;
+  // ── Left atrium: posterior-left face ────────────────────────────────────
+  const r_la = Math.exp(-Math.pow(phi - PI * 0.82, 2) * 3.5) * supWeight * 0.18;
 
-  const rTotal = r + atrialBulge + posteriorFlat - anteriorGroove;
+  // ── Right ventricular anterior bulge ────────────────────────────────────
+  // RV wraps around the LV anteriorly; ventBlend ramps in below the AV groove
+  const ventBlend = Math.min(1.0, Math.max(0, (theta - avTheta) / (PI * 0.35)));
+  const rvPhi = PI * 0.15;
+  const rvDiff = Math.min(Math.abs(phi - rvPhi), 2 * PI - Math.abs(phi - rvPhi));
+  const r_rv = Math.exp(-rvDiff * rvDiff * 1.8) * ventBlend * 0.075;
 
-  const x = aX * rTotal * sinT * sinP + apexShiftX;
-  const y = -aY * rTotal * cosT;
-  const z = aZ * rTotal * sinT * cosP;
+  // ── Anterior interventricular sulcus ────────────────────────────────────
+  // Groove between RV and LV on the anterior face (phi ≈ 0.05π)
+  const aivDiff = Math.min(Math.abs(phi - PI * 0.05), 2 * PI - Math.abs(phi - PI * 0.05));
+  const r_aiv = -Math.exp(-aivDiff * aivDiff * 18.0) * sinT * sinT * 0.055 * ventBlend;
+
+  // ── Posterior interventricular sulcus ────────────────────────────────────
+  // Groove on the posterior face between LV and RV (phi ≈ π)
+  const r_piv = -Math.exp(-Math.pow(phi - PI, 2) * 10.0) * sinT * sinT * 0.04 * ventBlend;
+
+  // ── Posterior surface flattening ────────────────────────────────────────
+  // LA rests against the posterior face; cosP < 0 = posterior half
+  const r_post = cosP < 0 ? cosP * 0.055 : 0;
+
+  // ── Total radial displacement ───────────────────────────────────────────
+  const r = 1.0 + r_taper + r_av + r_ra + r_la + r_rv + r_aiv + r_piv + r_post;
+
+  // ── Apex displacement toward patient's left (+x) and anteriorly (+z) ────
+  // sin(theta/2) ensures smooth onset from the superior pole; peaks at the apex
+  const apexWt = Math.sin(theta * 0.5) * infWeight;
+  const apexShiftX = apexWt * 0.22;
+  const apexShiftZ = apexWt * 0.08;
+
+  const x = aX * r * sinT * sinP + apexShiftX;
+  const y = -aY * r * cosT;
+  const z = aZ * r * sinT * cosP + apexShiftZ;
 
   return [x, y, z];
 }
@@ -292,9 +332,10 @@ function assembleGLB(gltfJson, positions, normals, indices, binaryByteLength) {
 // ─── Main ──────────────────────────────────────────────────────────────────
 
 function main() {
-  // 40 theta x 80 phi = 41*81=3321 vertices, 40*80*2=6400 triangles
-  const thetaSegs = 40;
-  const phiSegs = 80;
+  // 60 theta x 120 phi = 61*121=7381 vertices, 60*120*2=14400 triangles
+  // Higher resolution needed to render the AV sulcus and interventricular grooves cleanly
+  const thetaSegs = 60;
+  const phiSegs = 120;
 
   console.log(`Generating heart mesh (${thetaSegs}x${phiSegs} grid)...`);
 

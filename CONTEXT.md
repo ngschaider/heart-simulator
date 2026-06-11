@@ -68,7 +68,7 @@ The simulator supports three lead configurations, selectable by the learner:
 3. **Full 12-Lead ECG** — All 12 standard leads (I, II, III, aVR, aVL, aVF, V1–V6). Represents a complete diagnostic ECG.
 
 ### 3D Heart Model
-A simplified anatomical heart mesh (~5-10K triangles) with clearly distinguishable chambers (left/right atria, left/right ventricles) and approximate anatomical proportions. The mesh will be generated procedurally (e.g., via Blender) to ensure clean topology and correct triangle count. The heart mesh defines the simulation domain — the volumetric grid is derived from this geometry.
+An anatomical heart mesh (~14K triangles, 60×120 UV-sphere grid) with distinguishable chambers (left/right atria, left/right ventricles) and key surface landmarks: atrioventricular (coronary) sulcus, anterior and posterior interventricular sulci, right-atrial right-border bulge, left-atrial posterior-left bulge, and right-ventricular anterior protrusion. Generated procedurally by `scripts/generate-heart-mesh.mjs` and output to `public/heart.glb`. The heart mesh defines the simulation domain — the volumetric grid is derived from this geometry.
 
 ### Volumetric Simulation
 The simulation runs on a **3D volumetric grid (voxels)** that fills the interior of the heart geometry. This is the single source of truth for all visualizations and the ECG computation. A typical resolution is 128×128×128 voxels (~2M cells), updated in real time on the GPU.
