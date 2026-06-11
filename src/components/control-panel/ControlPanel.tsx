@@ -171,12 +171,14 @@ export const ControlPanel: React.FC = () => {
   const heartRate = useSimulatorStore((s) => s.simulationParams.heartRate);
   const lead = useSimulatorStore((s) => s.ecgConfig.lead);
   const blockRegions = useSimulatorStore((s) => s.blockRegions);
+  const isRunning = useSimulatorStore((s) => s.isRunning);
 
   const setConductionVelocity = useSimulatorStore(
     (s) => s.setConductionVelocity
   );
   const setHeartRate = useSimulatorStore((s) => s.setHeartRate);
   const setLead = useSimulatorStore((s) => s.setLead);
+  const toggleRunning = useSimulatorStore((s) => s.toggleRunning);
   const setSlicingPlane = useSimulatorStore((s) => s.setSlicingPlane);
   const resetSlicingPlane = useSimulatorStore((s) => s.resetSlicingPlane);
   const addBlockRegion = useSimulatorStore((s) => s.addBlockRegion);
@@ -203,6 +205,27 @@ export const ControlPanel: React.FC = () => {
 
   return (
     <div style={{ padding: '16px', color: '#fff', background: '#1a1a2e' }}>
+      {/* Simulation Control */}
+      <div style={{ ...sectionStyle, marginBottom: '16px' }}>
+        <button
+          onClick={toggleRunning}
+          style={{
+            width: '100%',
+            padding: '10px',
+            background: isRunning ? '#1a3a1a' : '#3a1a1a',
+            color: isRunning ? '#66ff66' : '#ff6666',
+            border: `1px solid ${isRunning ? '#2a6a2a' : '#6a2a2a'}`,
+            borderRadius: '6px',
+            fontSize: '0.9rem',
+            fontWeight: 600,
+            cursor: 'pointer',
+            letterSpacing: '0.04em',
+          }}
+        >
+          {isRunning ? `⏸ ${STRINGS.pauseSimulation}` : `▶ ${STRINGS.resumeSimulation}`}
+        </button>
+      </div>
+
       {/* Presets */}
       <div style={sectionStyle}>
         <div style={sectionTitleStyle}>{STRINGS.presets}</div>

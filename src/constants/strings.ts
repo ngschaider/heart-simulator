@@ -7,6 +7,10 @@ export const STRINGS = {
   // App
   appTitle: 'Heart Simulator',
 
+  // Simulation control
+  pauseSimulation: 'Pause',
+  resumeSimulation: 'Resume',
+
   // Parameters
   conductionVelocity: 'Conduction Velocity',
   heartRate: 'Heart Rate',
