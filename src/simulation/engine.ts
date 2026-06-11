@@ -26,6 +26,20 @@
 	  FRAGMENT_SHADER_SLICE,
 	} from './shaders';
 
+	/**
+	 * Derives a binary simulation mask from a per-voxel label array.
+	 * Labels 1,3,5,7,9 (wall + IVS) map to 255 (active tissue).
+	 * Labels 0,2,4,6,8 (outside + cavities) map to 0 (inactive).
+	 */
+	export function labelsToMask(labels: Uint8Array): Uint8Array {
+	  const mask = new Uint8Array(labels.length);
+	  for (let i = 0; i < labels.length; i++) {
+	    const l = labels[i];
+	    mask[i] = (l !== 0 && (l & 1) !== 0) ? 255 : 0;
+	  }
+	  return mask;
+	}
+
 	// Full-screen quad: two triangles forming a screen-covering quad
 	const QUAD_VERTICES = new Float32Array([
 	  -1, -1,
@@ -78,6 +92,9 @@
 
 	  // Base mask from voxelization (0/1 per voxel, flat 3D layout)
 	  private baseMask: Uint8Array | null = null;
+
+	  // Raw label volume — stored for future label texture upload (issue #26)
+	  private labelVolume: Uint8Array | null = null;
 
 	  // Block regions currently applied on top of the base mask
 	  private storedBlocks: Array<{ position: [number, number, number]; radius: number; conductivity: number }> = [];
@@ -461,6 +478,17 @@
 	   */
 	  setMask(mask: Uint8Array): void {
 	    this.baseMask = new Uint8Array(mask);
+	    this.uploadCombinedMask();
+	  }
+
+	  /**
+	   * Upload a per-voxel label array from the precomputed heart-volume.bin.
+	   * Derives the binary simulation mask using labelsToMask() — cavity and outside
+	   * labels are excluded from the active tissue domain.
+	   */
+	  setLabelVolume(labels: Uint8Array): void {
+	    this.labelVolume = new Uint8Array(labels);
+	    this.baseMask = labelsToMask(labels);
 	    this.uploadCombinedMask();
 	  }
 

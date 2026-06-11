@@ -13,9 +13,7 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import type { ThreeEvent } from '@react-three/fiber';
 import { OrbitControls, useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { SimulationEngine } from '../../simulation/engine';
-import { voxelizeGeometry } from '../../simulation/voxelize';
 import { useSimulatorStore } from '../../store';
 
 type BboxInfo = { min: THREE.Vector3; range: THREE.Vector3 };
@@ -47,87 +45,93 @@ function HeartMesh({
   engineRef: React.RefObject<SimulationEngine | null>;
   bboxRef: React.RefObject<BboxInfo | null>;
 }) {
-  const { scene } = useGLTF('/heart.glb');
+  const { scene } = useGLTF('/VH_M_Heart.glb');
 
   // Pre-allocated readback buffer — 128×128×4 bytes, reused every frame
   const projBuffer = useRef(new Uint8Array(GRID_SIZE * GRID_SIZE * 4));
 
-  // Flat [vx, vy] pairs per vertex (Uint8 is enough: values in [0, 127])
-  const vertexCoordsRef = useRef<Uint8Array | null>(null);
-  const colorAttrRef = useRef<THREE.BufferAttribute | null>(null);
+  // Per-mesh: flat [vx,vy] coords and color attribute reference
+  const meshDataRef = useRef<Array<{ coords: Uint8Array; colorAttr: THREE.BufferAttribute }>>([]);
   const readFrameRef = useRef(0);
 
-  // Prepare geometry: compute per-vertex voxel XY coords, add color attribute
+  // Prepare geometry: combined bbox, per-vertex voxel XY coords, vertex color attributes
   React.useMemo(() => {
-    let firstMesh: THREE.Mesh | null = null;
+    const allMeshes: THREE.Mesh[] = [];
     scene.traverse((child) => {
-      if (!firstMesh && child instanceof THREE.Mesh) firstMesh = child;
+      if (child instanceof THREE.Mesh) allMeshes.push(child);
     });
-    if (!firstMesh) return;
+    if (allMeshes.length === 0) return;
 
-    const mesh = firstMesh as THREE.Mesh;
-    const geo = mesh.geometry;
-    geo.computeBoundingBox();
-    const bbox = geo.boundingBox!;
-    const rangeX = bbox.max.x - bbox.min.x || 1;
-    const rangeY = bbox.max.y - bbox.min.y || 1;
+    // Combined bounding box across all sub-meshes (matches heart-volume.bin coordinate space)
+    const combinedBox = new THREE.Box3();
+    for (const mesh of allMeshes) {
+      mesh.geometry.computeBoundingBox();
+      combinedBox.union(mesh.geometry.boundingBox!);
+    }
+    const rangeX = combinedBox.max.x - combinedBox.min.x || 1;
+    const rangeY = combinedBox.max.y - combinedBox.min.y || 1;
 
-    // Publish bbox so SlicingPlane can convert world→voxel coords
     bboxRef.current = {
-      min: bbox.min.clone(),
-      range: new THREE.Vector3(rangeX, rangeY, bbox.max.z - bbox.min.z),
+      min: combinedBox.min.clone(),
+      range: new THREE.Vector3(rangeX, rangeY, combinedBox.max.z - combinedBox.min.z),
     };
 
-    const pos = geo.attributes.position as THREE.BufferAttribute;
-    const count = pos.count;
+    const meshDataArray: Array<{ coords: Uint8Array; colorAttr: THREE.BufferAttribute }> = [];
 
-    // Map each vertex to its projection pixel (x=vx, y=vy in voxel space)
-    const coords = new Uint8Array(count * 2);
-    for (let i = 0; i < count; i++) {
-      const vx = Math.round(PADDING + ((pos.getX(i) - bbox.min.x) / rangeX) * ACTIVE_SIZE);
-      const vy = Math.round(PADDING + ((pos.getY(i) - bbox.min.y) / rangeY) * ACTIVE_SIZE);
-      coords[i * 2] = Math.max(0, Math.min(GRID_SIZE - 1, vx));
-      coords[i * 2 + 1] = Math.max(0, Math.min(GRID_SIZE - 1, vy));
+    for (const mesh of allMeshes) {
+      const geo = mesh.geometry;
+      const pos = geo.attributes.position as THREE.BufferAttribute;
+      const count = pos.count;
+
+      const coords = new Uint8Array(count * 2);
+      for (let i = 0; i < count; i++) {
+        const vx = Math.round(PADDING + ((pos.getX(i) - combinedBox.min.x) / rangeX) * ACTIVE_SIZE);
+        const vy = Math.round(PADDING + ((pos.getY(i) - combinedBox.min.y) / rangeY) * ACTIVE_SIZE);
+        coords[i * 2] = Math.max(0, Math.min(GRID_SIZE - 1, vx));
+        coords[i * 2 + 1] = Math.max(0, Math.min(GRID_SIZE - 1, vy));
+      }
+
+      const colors = new Float32Array(count * 3);
+      for (let i = 0; i < count; i++) {
+        colors[i * 3] = 0.45;
+        colors[i * 3 + 1] = 0.05;
+        colors[i * 3 + 2] = 0.08;
+      }
+      geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+      mesh.material = new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 0.65,
+        metalness: 0.05,
+        side: THREE.FrontSide,
+      });
+
+      meshDataArray.push({ coords, colorAttr: geo.attributes.color as THREE.BufferAttribute });
     }
-    vertexCoordsRef.current = coords;
 
-    // Initialize vertex colors to resting-state crimson (matches projection shader)
-    const colors = new Float32Array(count * 3);
-    for (let i = 0; i < count; i++) {
-      colors[i * 3] = 0.45;
-      colors[i * 3 + 1] = 0.05;
-      colors[i * 3 + 2] = 0.08;
-    }
-    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    colorAttrRef.current = geo.attributes.color as THREE.BufferAttribute;
-
-    mesh.material = new THREE.MeshStandardMaterial({
-      vertexColors: true,
-      roughness: 0.65,
-      metalness: 0.05,
-      side: THREE.FrontSide,
-    });
+    meshDataRef.current = meshDataArray;
   }, [scene]);
 
-  // Every 4 R3F frames: read projection, update vertex colors
+  // Every 4 R3F frames: read projection, update vertex colors on all sub-meshes
   useFrame(() => {
     readFrameRef.current++;
     if (readFrameRef.current % 4 !== 0) return;
 
     const eng = engineRef.current;
-    const coords = vertexCoordsRef.current;
-    const colorAttr = colorAttrRef.current;
-    if (!eng || !coords || !colorAttr) return;
+    const meshData = meshDataRef.current;
+    if (!eng || meshData.length === 0) return;
 
     eng.readProjectionInto(projBuffer.current);
     const proj = projBuffer.current;
-    const n = coords.length / 2;
 
-    for (let i = 0; i < n; i++) {
-      const idx = (coords[i * 2 + 1] * GRID_SIZE + coords[i * 2]) * 4;
-      colorAttr.setXYZ(i, proj[idx] / 255, proj[idx + 1] / 255, proj[idx + 2] / 255);
+    for (const { coords, colorAttr } of meshData) {
+      const n = coords.length / 2;
+      for (let i = 0; i < n; i++) {
+        const idx = (coords[i * 2 + 1] * GRID_SIZE + coords[i * 2]) * 4;
+        colorAttr.setXYZ(i, proj[idx] / 255, proj[idx + 1] / 255, proj[idx + 2] / 255);
+      }
+      colorAttr.needsUpdate = true;
     }
-    colorAttr.needsUpdate = true;
   });
 
   return <primitive object={scene} />;
@@ -370,16 +374,11 @@ export const HeartView: React.FC<{ sliceCanvasRef?: React.RefObject<HTMLCanvasEl
     engineRef.current = eng;
     eng.start();
 
-    const loader = new GLTFLoader();
-    loader.load('/heart.glb', (gltf) => {
-      let geo: THREE.BufferGeometry | null = null;
-      gltf.scene.traverse((child) => {
-        if (!geo && child instanceof THREE.Mesh) geo = child.geometry;
+    fetch('/heart-volume.bin')
+      .then((r) => r.arrayBuffer())
+      .then((buf) => {
+        if (engineRef.current) engineRef.current.setLabelVolume(new Uint8Array(buf));
       });
-      if (geo && engineRef.current) {
-        engineRef.current.setMask(voxelizeGeometry(geo));
-      }
-    });
 
     return () => {
       eng.dispose();

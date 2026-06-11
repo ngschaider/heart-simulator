@@ -68,10 +68,15 @@ The simulator supports three lead configurations, selectable by the learner:
 3. **Full 12-Lead ECG** — All 12 standard leads (I, II, III, aVR, aVL, aVF, V1–V6). Represents a complete diagnostic ECG.
 
 ### 3D Heart Model
-An anatomical heart mesh (~14K triangles, 60×120 UV-sphere grid) with distinguishable chambers (left/right atria, left/right ventricles) and key surface landmarks: atrioventricular (coronary) sulcus, anterior and posterior interventricular sulci, right-atrial right-border bulge, left-atrial posterior-left bulge, and right-ventricular anterior protrusion. Generated procedurally by `scripts/generate-heart-mesh.mjs` and output to `public/heart.glb`. The heart mesh defines the simulation domain — the volumetric grid is derived from this geometry.
+The Visible Human Male anatomical heart (`public/VH_M_Heart.glb`), used as both the 3D view geometry and the source for the simulation domain. Contains 14 named sub-meshes in three groups: four cardiac chamber structures (left ventricle, right ventricle, left atrium, right atrium), the interventricular septum, four cardiac valves (mitral, tricuspid, aortic, pulmonary), and five papillary muscles. Each chamber mesh represents the outer (epicardial) boundary of that chamber — there are no explicit endocardial surfaces.
+_Avoid_: heart shell, procedural heart, heart.glb
 
 ### Volumetric Simulation
-The simulation runs on a **3D volumetric grid (voxels)** that fills the interior of the heart geometry. This is the single source of truth for all visualizations and the ECG computation. A typical resolution is 128×128×128 voxels (~2M cells), updated in real time on the GPU.
+The simulation runs on a **3D volumetric grid (voxels)** pre-computed from the 3D Heart Model at build time. Each voxel carries a per-chamber label identifying its anatomical region: outside (0), LV wall (1), LV cavity (2), RV wall (3), RV cavity (4), LA wall (5), LA cavity (6), RA wall (7), RA cavity (8), or interventricular septum (9). The simulation runs only on wall and septal voxels; cavity voxels are excluded. This grid is the single source of truth for all visualizations and ECG computation. A typical resolution is 128×128×128 voxels (~2M cells), updated in real time on the GPU.
+
+### Chamber Cavity
+The blood-filled hollow interior of a cardiac chamber (left ventricle, right ventricle, left atrium, or right atrium). Cavity voxels carry a distinct per-chamber label, are not electrically active, and are excluded from the simulation. In the Slice View, cavities appear as hollow dark space surrounded by a myocardial wall ring. In the 3D Heart View, the slicing plane reveals cavity regions as the learner moves it through the heart.
+_Avoid_: blood pool (use Chamber Cavity), lumen
 
 ### Slicing Plane
 The learner can position and orient a **slicing plane** through the 3D heart model to examine internal electrical activity. The slice is rendered as a colored cross-section showing excitation state within the myocardial wall. The learner can translate and rotate the plane to explore any internal region.
