@@ -334,6 +334,7 @@
 	precision highp float;
 
 	uniform sampler2D u_state;
+	uniform sampler2D u_label;
 	uniform vec3 u_planePoint;
 	uniform vec3 u_planeNormal;
 	uniform vec3 u_bboxMin;
@@ -348,6 +349,14 @@
 
 	const float TEX_WIDTH = 2048.0;
 	const float TEX_HEIGHT = 1024.0;
+
+	// Per-chamber wall tint colors (resting-state base, tunable)
+	const vec3 LV_TINT  = vec3(0.55, 0.02, 0.06); // deep crimson
+	const vec3 RV_TINT  = vec3(0.50, 0.15, 0.05); // brick red
+	const vec3 LA_TINT  = vec3(0.65, 0.12, 0.30); // rose
+	const vec3 RA_TINT  = vec3(0.70, 0.28, 0.20); // salmon
+	const vec3 IVS_TINT = vec3(0.45, 0.38, 0.35); // warm grey
+	const vec3 CAVITY_COLOR = vec3(0.03, 0.01, 0.01);
 
 	void buildTangents(vec3 n, out vec3 t1, out vec3 t2) {
 	  vec3 ref = abs(n.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
@@ -369,12 +378,12 @@
 	  vec3 t1, t2;
 	  buildTangents(n, t1, t2);
 
-	  // UV [0,1] → world position on the cutting plane
+	  // UV [0,1] to world position on the cutting plane
 	  vec3 worldPos = u_planePoint
 	    + (v_texcoord.x - 0.5) * 2.0 * u_halfSize * t1
 	    + (v_texcoord.y - 0.5) * 2.0 * u_halfSize * t2;
 
-	  // World → voxel coordinates
+	  // World to voxel coordinates
 	  vec3 vf = u_padding + (worldPos - u_bboxMin) / max(u_bboxRange, vec3(0.001)) * u_activeSize;
 
 	  if (any(lessThan(vf, vec3(0.5))) || any(greaterThanEqual(vf, vec3(u_gridSize - 0.5)))) {
@@ -382,19 +391,44 @@
 	    return;
 	  }
 
-	  vec4 s = texture(u_state, voxelToUV(vf.x, vf.y, vf.z));
+	  vec2 uv = voxelToUV(vf.x, vf.y, vf.z);
+
+	  // Decode label: R8 byte to integer (0-9)
+	  int label = int(round(texture(u_label, uv).r * 255.0));
+
+	  // Outside (label 0) renders as transparent background
+	  if (label == 0) {
+	    fragColor = vec4(0.0, 0.0, 0.0, 0.0);
+	    return;
+	  }
+
+	  // Even non-zero (2,4,6,8) are cavity voxels - render near-black hollow
+	  if (label % 2 == 0) {
+	    fragColor = vec4(CAVITY_COLOR, 0.95);
+	    return;
+	  }
+
+	  // Odd (1,3,5,7,9) are wall/IVS - render with per-chamber tint + excitation
+	  vec3 tint;
+	  if (label == 1)      tint = LV_TINT;
+	  else if (label == 3) tint = RV_TINT;
+	  else if (label == 5) tint = LA_TINT;
+	  else if (label == 7) tint = RA_TINT;
+	  else                 tint = IVS_TINT;
+
+	  vec4 s = texture(u_state, uv);
 	  float exc = s.r;
 	  float rec = s.g;
 
 	  vec3 color;
 	  if (exc < 0.05) {
-	    color = vec3(0.45, 0.05, 0.08);
+	    color = tint;
 	  } else if (exc > 0.5) {
 	    float t = (exc - 0.5) * 2.0;
 	    color = mix(vec3(0.8, 0.1, 0.0), vec3(1.0, 0.9, 0.3), t);
 	  } else {
 	    float t = exc * 2.0;
-	    color = mix(vec3(0.1, 0.0, 0.2), vec3(0.8, 0.1, 0.0), t);
+	    color = mix(tint * 0.25, vec3(0.8, 0.1, 0.0), t);
 	  }
 	  color += vec3(0.05, 0.0, 0.1) * rec;
 

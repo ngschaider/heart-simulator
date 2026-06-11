@@ -90,6 +90,9 @@
 	  // Voxel mask — 1 = inside heart tissue, 0 = outside (same atlas layout as state)
 	  private maskTexture: WebGLTexture | null = null;
 
+	  // Per-voxel label atlas (R8, same layout as mask) for per-chamber slice coloring
+	  private labelTexture: WebGLTexture | null = null;
+
 	  // Base mask from voxelization (0/1 per voxel, flat 3D layout)
 	  private baseMask: Uint8Array | null = null;
 
@@ -130,6 +133,7 @@
 	  private uSliceActiveSize: WebGLUniformLocation | null = null;
 	  private uSliceGridSize: WebGLUniformLocation | null = null;
 	  private uSliceHalfSize: WebGLUniformLocation | null = null;
+	  private uSliceLabel: WebGLUniformLocation | null = null;
 
 	  // Uniform locations (test program)
 	  private uTestTime: WebGLUniformLocation | null = null;
@@ -202,6 +206,7 @@
 	    this.createShaderPrograms();
 	    this.createGeometry();
 	    this.createSliceResources();
+	    this.createDefaultLabelTexture();
 	  }
 
 	  /**
@@ -258,6 +263,7 @@
 	      this.uSliceActiveSize = gl.getUniformLocation(this.sliceProgram, 'u_activeSize');
 	      this.uSliceGridSize = gl.getUniformLocation(this.sliceProgram, 'u_gridSize');
 	      this.uSliceHalfSize = gl.getUniformLocation(this.sliceProgram, 'u_halfSize');
+			this.uSliceLabel = gl.getUniformLocation(this.sliceProgram, 'u_label');
 	    }
 	  }
 
@@ -487,6 +493,7 @@
 	  setLabelVolume(labels: Uint8Array): void {
 	    this.baseMask = labelsToMask(labels);
 	    this.uploadCombinedMask();
+	    this.uploadLabelAtlas(labels);
 	  }
 
 	  /**
@@ -496,6 +503,42 @@
 	  setBlockRegions(regions: Array<{ position: [number, number, number]; radius: number; conductivity: number }>): void {
 	    this.storedBlocks = regions;
 	    if (this.baseMask) this.uploadCombinedMask();
+	  }
+
+	  private createDefaultLabelTexture(): void {
+	    const gl = this.gl;
+	    const allZero = new Uint8Array(this.atlasWidth * this.atlasHeight);
+	    this.labelTexture = gl.createTexture();
+	    if (!this.labelTexture) throw new Error('Failed to create label texture');
+	    gl.bindTexture(gl.TEXTURE_2D, this.labelTexture);
+	    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, this.atlasWidth, this.atlasHeight, 0, gl.RED, gl.UNSIGNED_BYTE, allZero);
+	    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+	    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+	    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+	    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+	  }
+
+	  private uploadLabelAtlas(labels: Uint8Array): void {
+	    const gl = this.gl;
+	    const g = this.gridResolution;
+	    const w = this.atlasWidth;
+	    const h = this.atlasHeight;
+	    const atlasData = new Uint8Array(w * h);
+	    for (let z = 0; z < g; z++) {
+	      const tileX = z % ATLAS_TILES_X;
+	      const tileY = (z / ATLAS_TILES_X) | 0;
+	      for (let y = 0; y < g; y++) {
+	        for (let x = 0; x < g; x++) {
+	          const pixX = x + tileX * g;
+	          const pixY = y + tileY * g;
+	          atlasData[pixX + pixY * w] = labels[x + y * g + z * g * g];
+	        }
+	      }
+	    }
+	    if (this.labelTexture) {
+	      gl.bindTexture(gl.TEXTURE_2D, this.labelTexture);
+	      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, w, h, 0, gl.RED, gl.UNSIGNED_BYTE, atlasData);
+	    }
 	  }
 
 	  /**
@@ -765,6 +808,10 @@
     gl.bindTexture(gl.TEXTURE_2D, stateTexture);
     gl.uniform1i(this.uSliceState, 0);
 
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.labelTexture);
+    gl.uniform1i(this.uSliceLabel, 1);
+
     gl.uniform3f(this.uSlicePlanePoint, planePoint[0], planePoint[1], planePoint[2]);
     gl.uniform3f(this.uSlicePlaneNormal, planeNormal[0], planeNormal[1], planeNormal[2]);
     gl.uniform3f(this.uSliceBboxMin, bboxMin[0], bboxMin[1], bboxMin[2]);
@@ -812,6 +859,11 @@
 	    if (this.maskTexture) {
 	      gl.deleteTexture(this.maskTexture);
 	      this.maskTexture = null;
+	    }
+
+	    if (this.labelTexture) {
+	      gl.deleteTexture(this.labelTexture);
+	      this.labelTexture = null;
 	    }
 
 	    if (this.pingPongFramebuffers) {
