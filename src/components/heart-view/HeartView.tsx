@@ -224,10 +224,12 @@ function SlicingPlane({
     texture.needsUpdate = true;
   });
 
-  // Drag-to-translate: move the plane along its normal when the user drags it.
-  // A camera-facing helper plane is used to convert screen-space mouse movement
-  // to 3D world displacement, which is then projected onto the slice normal.
+  // Right-click drag-to-translate: move the plane along its normal when the user right-drags it.
+  // Left-click falls through to OrbitControls so the user can still orbit the heart.
+  // A camera-facing helper plane converts screen-space mouse movement to 3D world displacement,
+  // projected onto the slice normal.
   const handlePointerDown = useCallback((e: ThreeEvent<PointerEvent>) => {
+    if (e.button !== 2) return; // Only right mouse button
     e.stopPropagation();
     isDraggingRef.current = true;
     dragStartWorldRef.current.copy(e.point);
@@ -283,6 +285,10 @@ function SlicingPlane({
     if (!isDraggingRef.current) gl.domElement.style.cursor = '';
   }, [gl]);
 
+  const handleContextMenu = useCallback((e: ThreeEvent<MouseEvent>) => {
+    e.nativeEvent.preventDefault();
+  }, []);
+
   return (
     <mesh
       position={slicingPlane.point}
@@ -290,6 +296,7 @@ function SlicingPlane({
       onPointerDown={handlePointerDown}
       onPointerEnter={handlePointerEnter}
       onPointerLeave={handlePointerLeave}
+      onContextMenu={handleContextMenu}
     >
       <planeGeometry args={[2.0, 2.0]} />
       <meshBasicMaterial
@@ -462,7 +469,7 @@ export const HeartView: React.FC<{ sliceCanvasRef?: React.RefObject<HTMLCanvasEl
           userSelect: 'none',
         }}
       >
-        3D Heart View — drag heart to rotate · drag plane to slice · scroll to zoom
+        3D Heart View — drag heart to rotate · right-drag plane to slice · scroll to zoom
       </div>
     </div>
   );
