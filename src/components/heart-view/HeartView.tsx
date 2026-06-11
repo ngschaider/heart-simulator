@@ -22,13 +22,40 @@ const GRID_SIZE = 128;
 const PADDING = 8;
 const ACTIVE_SIZE = GRID_SIZE - 2 * PADDING; // 112
 
-// Conduction structures in voxel space — same coordinate system as PREDEFINED_BLOCK_REGIONS.
-// SA node position matches the shader's hardcoded stimulation site.
+// Conduction structure positions as normalised fractions of the active voxel region
+// [PADDING, GRID_SIZE-PADDING] = [8, 120], so frac 0 = voxel 8, frac 1 = voxel 120.
+// Derived from VH model bounding box (metres): x[-0.04,0.08], y[0.42,0.53], z[-0.02,0.09].
+// Axis convention: +x = patient's left, +y = superior, +z = anterior.
+// World coord = bbox.min + frac * bbox.range.
 const CONDUCTION_STRUCTURES = [
-  { id: 'sa-node',      voxel: [64, 80, 64] as [number, number, number], color: '#ffdd00', emissive: '#ffaa00', size: 0.028, label: 'SA' },
-  { id: 'av-node',      voxel: [64, 58, 64] as [number, number, number], color: '#ff8800', emissive: '#ff4400', size: 0.024, label: 'AV' },
-  { id: 'left-bundle',  voxel: [48, 44, 58] as [number, number, number], color: '#00ccff', emissive: '#0088ff', size: 0.020, label: 'LBB' },
-  { id: 'right-bundle', voxel: [76, 44, 68] as [number, number, number], color: '#00ffcc', emissive: '#00bbaa', size: 0.020, label: 'RBB' },
+  {
+    id: 'sa-node',
+    // Superior right atrium near SVC junction: patient's right (x≈−0.01 m), near top (y≈0.515 m).
+    // frac_x=(−0.01+0.04)/0.12=0.25  frac_y=(0.515−0.42)/0.11=0.86  frac_z=(0.030+0.02)/0.11=0.45
+    frac: [0.25, 0.86, 0.45] as [number, number, number],
+    color: '#ffdd00', emissive: '#ffaa00', size: 0.028, label: 'SA',
+  },
+  {
+    id: 'av-node',
+    // Inferior interatrial septum near tricuspid annulus: near midline (x≈−0.005 m), low atrial (y≈0.455 m).
+    // frac_x=(−0.005+0.04)/0.12=0.29  frac_y=(0.455−0.42)/0.11=0.32  frac_z=0.45
+    frac: [0.29, 0.32, 0.45] as [number, number, number],
+    color: '#ff8800', emissive: '#ff4400', size: 0.024, label: 'AV',
+  },
+  {
+    id: 'left-bundle',
+    // Left (LV) face of IVS, mid-ventricular height: patient's left (x≈+0.015 m), y≈0.460 m.
+    // frac_x=(0.015+0.04)/0.12=0.46  frac_y=(0.460−0.42)/0.11=0.36  frac_z=(0.040+0.02)/0.11=0.55
+    frac: [0.46, 0.36, 0.55] as [number, number, number],
+    color: '#00ccff', emissive: '#0088ff', size: 0.020, label: 'LBB',
+  },
+  {
+    id: 'right-bundle',
+    // Right (RV) face of IVS, mid-ventricular height: patient's right (x≈−0.010 m), y≈0.460 m.
+    // frac_x=(−0.010+0.04)/0.12=0.25  frac_y=0.36  frac_z=0.55
+    frac: [0.25, 0.36, 0.55] as [number, number, number],
+    color: '#00ffcc', emissive: '#00bbaa', size: 0.020, label: 'RBB',
+  },
 ] as const;
 
 /**
@@ -323,13 +350,13 @@ function ConductionStructures({ bboxRef }: { bboxRef: React.RefObject<BboxInfo |
   useFrame(() => {
     const bbox = bboxRef.current;
     if (!bbox) return;
-    CONDUCTION_STRUCTURES.forEach(({ voxel }, i) => {
+    CONDUCTION_STRUCTURES.forEach(({ frac }, i) => {
       const mesh = meshRefs.current[i];
       if (!mesh) return;
       mesh.position.set(
-        bbox.min.x + ((voxel[0] - PADDING) / ACTIVE_SIZE) * bbox.range.x,
-        bbox.min.y + ((voxel[1] - PADDING) / ACTIVE_SIZE) * bbox.range.y,
-        bbox.min.z + ((voxel[2] - PADDING) / ACTIVE_SIZE) * bbox.range.z,
+        bbox.min.x + frac[0] * bbox.range.x,
+        bbox.min.y + frac[1] * bbox.range.y,
+        bbox.min.z + frac[2] * bbox.range.z,
       );
       mesh.visible = true;
     });

@@ -93,8 +93,6 @@
 	  // Base mask from voxelization (0/1 per voxel, flat 3D layout)
 	  private baseMask: Uint8Array | null = null;
 
-	  // Raw label volume — stored for future label texture upload (issue #26)
-	  private labelVolume: Uint8Array | null = null;
 
 	  // Block regions currently applied on top of the base mask
 	  private storedBlocks: Array<{ position: [number, number, number]; radius: number; conductivity: number }> = [];
@@ -487,7 +485,6 @@
 	   * labels are excluded from the active tissue domain.
 	   */
 	  setLabelVolume(labels: Uint8Array): void {
-	    this.labelVolume = new Uint8Array(labels);
 	    this.baseMask = labelsToMask(labels);
 	    this.uploadCombinedMask();
 	  }

@@ -71,8 +71,10 @@ export const ALL_LEADS: Lead[] = [
 ];
 
 // Predefined conduction block regions in voxel space (0-127).
-// SA node is at ~(64, 80, 64); the heart fills voxels 8-120.
-// AV junction is at ~y=58; bundle branches descend into the ventricles below y≈50.
+// Positions are calibrated to the VH model (bounding box x[-0.04,0.08], y[0.42,0.53], z[-0.02,0.09] m).
+// SA node (sphere marker only, shader-driven) is at frac [0.25, 0.86, 0.45] → voxel ~(36, 104, 58).
+// AV junction block (~y=44), bundle branches mid-ventricular (~y=48).
+// TODO(#28): recalibrate these voxel integers to VH anatomy to match the sphere marker positions.
 export const PREDEFINED_BLOCK_REGIONS: ReadonlyArray<BlockRegion> = [
   { id: 'av-node',      position: [64, 58, 64], radius: 6, conductivity: 0 },
   { id: 'left-bundle',  position: [48, 44, 58], radius: 5, conductivity: 0 },
