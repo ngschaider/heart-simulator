@@ -18,6 +18,17 @@ import { useSimulatorStore } from '../../store';
 
 type BboxInfo = { min: THREE.Vector3; range: THREE.Vector3 };
 
+// Valve and papillary muscle meshes keep a static resting-state color and are excluded
+// from the per-frame excitation update to avoid updating geometry that never depolarizes.
+function isStaticMesh(obj: THREE.Object3D): boolean {
+  let cur: THREE.Object3D | null = obj;
+  while (cur) {
+    if (cur.name.includes('heart_valve') || cur.name.includes('papillary_muscle')) return true;
+    cur = cur.parent;
+  }
+  return false;
+}
+
 const GRID_SIZE = 128;
 const PADDING = 8;
 const ACTIVE_SIZE = GRID_SIZE - 2 * PADDING; // 112
@@ -110,21 +121,14 @@ function HeartMesh({
       const pos = geo.attributes.position as THREE.BufferAttribute;
       const count = pos.count;
 
-      const coords = new Uint8Array(count * 2);
-      for (let i = 0; i < count; i++) {
-        const vx = Math.round(PADDING + ((pos.getX(i) - combinedBox.min.x) / rangeX) * ACTIVE_SIZE);
-        const vy = Math.round(PADDING + ((pos.getY(i) - combinedBox.min.y) / rangeY) * ACTIVE_SIZE);
-        coords[i * 2] = Math.max(0, Math.min(GRID_SIZE - 1, vx));
-        coords[i * 2 + 1] = Math.max(0, Math.min(GRID_SIZE - 1, vy));
-      }
-
       const colors = new Float32Array(count * 3);
       for (let i = 0; i < count; i++) {
         colors[i * 3] = 0.45;
         colors[i * 3 + 1] = 0.05;
         colors[i * 3 + 2] = 0.08;
       }
-      geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      const colorAttr = new THREE.BufferAttribute(colors, 3);
+      geo.setAttribute('color', colorAttr);
 
       mesh.material = new THREE.MeshStandardMaterial({
         vertexColors: true,
@@ -133,7 +137,17 @@ function HeartMesh({
         side: THREE.FrontSide,
       });
 
-      meshDataArray.push({ coords, colorAttr: geo.attributes.color as THREE.BufferAttribute });
+      // Valves and papillary muscles keep static resting-state color — not updated per-frame
+      if (isStaticMesh(mesh)) continue;
+
+      const coords = new Uint8Array(count * 2);
+      for (let i = 0; i < count; i++) {
+        const vx = Math.round(PADDING + ((pos.getX(i) - combinedBox.min.x) / rangeX) * ACTIVE_SIZE);
+        const vy = Math.round(PADDING + ((pos.getY(i) - combinedBox.min.y) / rangeY) * ACTIVE_SIZE);
+        coords[i * 2] = Math.max(0, Math.min(GRID_SIZE - 1, vx));
+        coords[i * 2 + 1] = Math.max(0, Math.min(GRID_SIZE - 1, vy));
+      }
+      meshDataArray.push({ coords, colorAttr });
     }
 
     meshDataRef.current = meshDataArray;
