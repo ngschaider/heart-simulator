@@ -1,4 +1,4 @@
-	// Shader source strings for the simulation pipeline.
+﻿	// Shader source strings for the simulation pipeline.
 	// Slice 2: Full-screen quad vertex shader + animated test fragment shader.
 	// Slice 3: Aliev-Panfilov excitable media model on 3D voxel grid.
 
@@ -388,7 +388,7 @@
 
 	  vec3 color;
 	  if (exc < 0.05) {
-	    color = vec3(0.02, 0.02, 0.08);
+	    color = vec3(0.45, 0.05, 0.08);
 	  } else if (exc > 0.5) {
 	    float t = (exc - 0.5) * 2.0;
 	    color = mix(vec3(0.8, 0.1, 0.0), vec3(1.0, 0.9, 0.3), t);
@@ -458,7 +458,7 @@
 
 	  if (maxU < 0.05) {
 	    // Resting state — dark background
-	    color = vec3(0.02, 0.02, 0.08);
+	    color = vec3(0.45, 0.05, 0.08);
 	  } else if (maxU > 0.5) {
 	    // Fully depolarized — bright red/yellow
 	    float t = (maxU - 0.5) * 2.0;

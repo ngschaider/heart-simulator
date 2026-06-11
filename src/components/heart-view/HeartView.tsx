@@ -91,11 +91,11 @@ function HeartMesh({
     }
     vertexCoordsRef.current = coords;
 
-    // Initialize vertex colors to resting-state blue
+    // Initialize vertex colors to resting-state crimson (matches projection shader)
     const colors = new Float32Array(count * 3);
     for (let i = 0; i < count; i++) {
-      colors[i * 3] = 0.02;
-      colors[i * 3 + 1] = 0.02;
+      colors[i * 3] = 0.45;
+      colors[i * 3 + 1] = 0.05;
       colors[i * 3 + 2] = 0.08;
     }
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
@@ -443,10 +443,10 @@ export const HeartView: React.FC<{ sliceCanvasRef?: React.RefObject<HTMLCanvasEl
         gl={{ antialias: true }}
         style={{ width: '100%', height: '100%' }}
       >
-        <directionalLight position={[4, 8, 6]} intensity={1.2} color="#fff8f0" />
-        <directionalLight position={[-3, -4, -5]} intensity={0.35} color="#6688cc" />
-        <ambientLight intensity={0.25} />
-        <pointLight position={[0, 0, -3]} intensity={0.4} color="#ff6688" />
+        <directionalLight position={[4, 8, 6]} intensity={2.2} color="#fff8f0" />
+        <directionalLight position={[-3, -4, -5]} intensity={0.7} color="#aabbee" />
+        <ambientLight intensity={0.55} />
+        <pointLight position={[0, 0, -3]} intensity={0.6} color="#ff6688" />
 
         <Suspense fallback={null}>
           <HeartMesh engineRef={engineRef} bboxRef={bboxRef} />
