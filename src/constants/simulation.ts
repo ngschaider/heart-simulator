@@ -71,18 +71,20 @@ export const ALL_LEADS: Lead[] = [
 ];
 
 // Predefined conduction block regions in voxel space (0-127).
-// Positions are calibrated to the VH model (bounding box x[-0.04,0.08], y[0.42,0.53], z[-0.02,0.09] m).
-// SA node (sphere marker only, shader-driven) is at frac [0.25, 0.86, 0.45] → voxel ~(36, 104, 58).
-// AV junction block (~y=44), bundle branches mid-ventricular (~y=48).
-// TODO(#28): recalibrate these voxel integers to VH anatomy to match the sphere marker positions.
+// Positions derived from VH model fractions (PADDING=8, ACTIVE_SIZE=112):
+//   voxel = 8 + frac * 112
+// SA node  frac [0.25, 0.86, 0.45] → voxel (36, 104, 58) — shader-driven, no block entry.
+// AV node  frac [0.29, 0.32, 0.45] → voxel (40,  44, 58)
+// LBB      frac [0.46, 0.36, 0.55] → voxel (60,  48, 70)
+// RBB      frac [0.25, 0.36, 0.55] → voxel (36,  48, 70)
 export const PREDEFINED_BLOCK_REGIONS: ReadonlyArray<BlockRegion> = [
-  { id: 'av-node',      position: [64, 58, 64], radius: 6, conductivity: 0 },
-  { id: 'left-bundle',  position: [48, 44, 58], radius: 5, conductivity: 0 },
-  { id: 'right-bundle', position: [76, 44, 68], radius: 5, conductivity: 0 },
+  { id: 'av-node',      position: [40, 44, 58], radius: 6, conductivity: 0 },
+  { id: 'left-bundle',  position: [60, 48, 70], radius: 5, conductivity: 0 },
+  { id: 'right-bundle', position: [36, 48, 70], radius: 5, conductivity: 0 },
 ] as const;
 
-const AV_NODE_BLOCK: BlockRegion = { id: 'av-node', position: [64, 58, 64], radius: 6, conductivity: 0 };
-const LEFT_BUNDLE_BLOCK: BlockRegion = { id: 'left-bundle', position: [48, 44, 58], radius: 5, conductivity: 0 };
+const AV_NODE_BLOCK: BlockRegion = { id: 'av-node', position: [40, 44, 58], radius: 6, conductivity: 0 };
+const LEFT_BUNDLE_BLOCK: BlockRegion = { id: 'left-bundle', position: [60, 48, 70], radius: 5, conductivity: 0 };
 
 export const PRESETS: ReadonlyArray<Preset> = [
   {

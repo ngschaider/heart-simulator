@@ -290,9 +290,9 @@
 	  newV = clamp(newV, 0.0, 1.0);
 
 	  // ── SA Node stimulation ──
-	  // SA node located at approximately (64, 80, 64) in grid coords
-	  // (right atrium, upper portion of the heart)
-	  int saX = 64, saY = 80, saZ = 64;
+	  // SA node: VH frac [0.25, 0.86, 0.45] → voxel (36, 104, 58)
+	  // Superior right atrium near SVC junction (PADDING=8, ACTIVE_SIZE=112).
+	  int saX = 36, saY = 104, saZ = 58;
 	  float saRadius = 3.0;
 	  float distToSA = distance(vec3(float(x), float(y), float(z)),
 	                             vec3(float(saX), float(saY), float(saZ)));
