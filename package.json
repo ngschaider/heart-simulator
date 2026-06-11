@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
-    "generate:mesh": "node scripts/generate-heart-mesh.mjs"
+    "generate:mesh": "node scripts/generate-heart-mesh.mjs",
+    "generate:volume": "node scripts/build-heart-volume.mjs"
   },
   "dependencies": {
     "@react-three/drei": "^10.7.7",
