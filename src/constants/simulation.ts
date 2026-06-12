@@ -75,7 +75,7 @@ export const ALL_LEADS: Lead[] = [
 // Predefined conduction block regions in voxel space (0-127).
 // Positions derived from VH model fractions (PADDING=8, ACTIVE_SIZE=112):
 //   voxel = 8 + frac * 112
-// SA node  frac [0.25, 0.86, 0.45] → voxel (36, 104, 58) — shader-driven, no block entry.
+// SA node  frac [0.223, 0.946, 0.366] → voxel (33, 114, 49) — shader-driven, verified in heart-volume.bin.
 // AV node  frac [0.29, 0.32, 0.45] → voxel (40,  44, 58)
 // LBB      frac [0.46, 0.36, 0.55] → voxel (60,  48, 70)
 // RBB      frac [0.25, 0.36, 0.55] → voxel (36,  48, 70)

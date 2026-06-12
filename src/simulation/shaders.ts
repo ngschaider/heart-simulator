@@ -290,9 +290,10 @@
 	  newV = clamp(newV, 0.0, 1.0);
 
 	  // ── SA Node stimulation ──
-	  // SA node: VH frac [0.25, 0.86, 0.45] → voxel (36, 104, 58)
+	  // SA node: VH frac [0.223, 0.946, 0.366] → voxel (33, 114, 49)
 	  // Superior right atrium near SVC junction (PADDING=8, ACTIVE_SIZE=112).
-	  int saX = 36, saY = 104, saZ = 58;
+	  // Verified against heart-volume.bin: label 7 (RA wall) at this voxel.
+	  int saX = 33, saY = 114, saZ = 49;
 	  float saRadius = 3.0;
 	  float distToSA = distance(vec3(float(x), float(y), float(z)),
 	                             vec3(float(saX), float(saY), float(saZ)));

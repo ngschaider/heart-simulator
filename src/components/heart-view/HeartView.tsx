@@ -41,9 +41,9 @@ const ACTIVE_SIZE = GRID_SIZE - 2 * PADDING; // 112
 const CONDUCTION_STRUCTURES = [
   {
     id: 'sa-node',
-    // Superior right atrium near SVC junction: patient's right (x≈−0.01 m), near top (y≈0.515 m).
-    // frac_x=(−0.01+0.04)/0.12=0.25  frac_y=(0.515−0.42)/0.11=0.86  frac_z=(0.030+0.02)/0.11=0.45
-    frac: [0.25, 0.86, 0.45] as [number, number, number],
+    // Superior right atrium near SVC junction — verified in heart-volume.bin (label 7 at voxel 33,114,49).
+    // frac [0.223, 0.946, 0.366] = (voxel − 8) / 112 for PADDING=8, ACTIVE_SIZE=112.
+    frac: [0.223, 0.946, 0.366] as [number, number, number],
     color: '#ffdd00', emissive: '#ffaa00', size: 0.028, label: 'SA',
   },
   {
