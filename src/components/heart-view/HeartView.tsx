@@ -161,6 +161,9 @@ function HeartMesh({
     const eng = engineRef.current;
     const meshData = meshDataRef.current;
     if (!eng || meshData.length === 0) return;
+    // preserveDrawingBuffer is false — canvas is discarded after compositing when
+    // the engine is paused, so skip the readback to keep the last valid colors.
+    if (!eng.isRunning) return;
 
     eng.readProjectionInto(projBuffer.current);
     const proj = projBuffer.current;
