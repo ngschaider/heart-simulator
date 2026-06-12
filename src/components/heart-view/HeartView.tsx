@@ -32,6 +32,7 @@ function isStaticMesh(obj: THREE.Object3D): boolean {
 const GRID_SIZE = 128;
 const PADDING = 8;
 const ACTIVE_SIZE = GRID_SIZE - 2 * PADDING; // 112
+const SLICE_SIZE = 512;
 
 // Conduction structure positions as normalised fractions of the active voxel region
 // [PADDING, GRID_SIZE-PADDING] = [8, 120], so frac 0 = voxel 8, frac 1 = voxel 120.
@@ -206,7 +207,7 @@ function SlicingPlane({
   const setSlicingPlane = useSimulatorStore((s) => s.setSlicingPlane);
   const { camera, gl } = useThree();
 
-  const sliceBuffer = useRef(new Uint8Array(128 * 128 * 4));
+  const sliceBuffer = useRef(new Uint8Array(SLICE_SIZE * SLICE_SIZE * 4));
   const frameRef = useRef(0);
 
   // Keep a ref to the latest slicingPlane so drag callbacks don't go stale
@@ -220,8 +221,8 @@ function SlicingPlane({
 
   const canvas = useMemo(() => {
     const c = document.createElement('canvas');
-    c.width = 128;
-    c.height = 128;
+    c.width = SLICE_SIZE;
+    c.height = SLICE_SIZE;
     return c;
   }, []);
 
@@ -256,12 +257,12 @@ function SlicingPlane({
 
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    const imageData = ctx.createImageData(128, 128);
+    const imageData = ctx.createImageData(SLICE_SIZE, SLICE_SIZE);
     // Flip Y: WebGL y=0 is bottom, canvas y=0 is top
-    for (let y = 0; y < 128; y++) {
-      for (let x = 0; x < 128; x++) {
-        const src = ((127 - y) * 128 + x) * 4;
-        const dst = (y * 128 + x) * 4;
+    for (let y = 0; y < SLICE_SIZE; y++) {
+      for (let x = 0; x < SLICE_SIZE; x++) {
+        const src = ((SLICE_SIZE - 1 - y) * SLICE_SIZE + x) * 4;
+        const dst = (y * SLICE_SIZE + x) * 4;
         imageData.data[dst] = sliceBuffer.current[src];
         imageData.data[dst + 1] = sliceBuffer.current[src + 1];
         imageData.data[dst + 2] = sliceBuffer.current[src + 2];

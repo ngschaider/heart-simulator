@@ -227,11 +227,11 @@
 	  }
 
 	  /**
-	   * Create the 128×128 slice framebuffer + shader used by renderSlice().
+	   * Create the 512×512 slice framebuffer + shader used by renderSlice().
 	   */
 	  private createSliceResources(): void {
 	    const gl = this.gl;
-	    const SIZE = 128;
+	    const SIZE = 512;
 
 	    this.sliceTexture = gl.createTexture();
 	    if (!this.sliceTexture) throw new Error('Failed to create slice texture');
@@ -801,7 +801,7 @@
     const stateTexture = this.pingPongTextures[this.currentIndex];
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.sliceFramebuffer);
-    gl.viewport(0, 0, 128, 128);
+    gl.viewport(0, 0, 512, 512);
     gl.useProgram(this.sliceProgram);
 
     gl.activeTexture(gl.TEXTURE0);
@@ -831,12 +831,12 @@
 
   /**
    * Read the last renderSlice() output into a pre-allocated RGBA8 buffer.
-   * Buffer must be 128×128×4 = 65536 bytes. Y=0 is the bottom row (WebGL convention).
+   * Buffer must be 512×512×4 = 1048576 bytes. Y=0 is the bottom row (WebGL convention).
    */
   public readSliceInto(buffer: Uint8Array): void {
     const gl = this.gl;
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.sliceFramebuffer);
-    gl.readPixels(0, 0, 128, 128, gl.RGBA, gl.UNSIGNED_BYTE, buffer);
+    gl.readPixels(0, 0, 512, 512, gl.RGBA, gl.UNSIGNED_BYTE, buffer);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 
