@@ -1,9 +1,9 @@
 /**
  * 3D Heart View Component
  *
- * Slice 6: React Three Fiber canvas with heart.glb + OrbitControls.
- * Slice 5: Simulation engine runs on a separate canvas; heart.glb is voxelized
- *          on load and the mask is uploaded to the GPU — waves stay inside tissue.
+ * Slice 6: React Three Fiber canvas with VH_M_Heart.glb + OrbitControls.
+ * Slice 5: Simulation engine runs on a separate canvas; heart-volume.bin is fetched
+ *          on load and the label volume is uploaded to the GPU — waves stay inside tissue.
  * Slice 7: Excitation coloring — vertex colors driven by the simulation projection.
  * Slice 8: Semi-transparent slicing plane with live excitation cross-section texture.
  * Slice 9: Drag-to-translate on the slicing plane; OrbitControls disabled during drag.
@@ -441,7 +441,7 @@ export const HeartView: React.FC<{ sliceCanvasRef?: React.RefObject<HTMLCanvasEl
   const isRunning = useSimulatorStore((s) => s.isRunning);
   const blockRegions = useSimulatorStore((s) => s.blockRegions);
 
-  // Initialize simulation engine + voxelize heart mesh
+  // Initialize simulation engine + fetch precomputed label volume
   useEffect(() => {
     const canvas = simCanvasRef.current;
     if (!canvas) return;
