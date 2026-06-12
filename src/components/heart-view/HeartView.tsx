@@ -391,6 +391,41 @@ function ConductionStructures({ bboxRef }: { bboxRef: React.RefObject<BboxInfo |
   );
 }
 
+/**
+ * Centers the OrbitControls target and camera on the mesh bounding box once on load.
+ * Runs each frame until both bbox and controls are ready, then sets up once and stops.
+ */
+function CameraRig({
+  bboxRef,
+  orbitRef,
+}: {
+  bboxRef: React.RefObject<BboxInfo | null>;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  orbitRef: React.RefObject<any>;
+}) {
+  const { camera } = useThree();
+  const doneRef = useRef(false);
+
+  useFrame(() => {
+    if (doneRef.current) return;
+    const bbox = bboxRef.current;
+    const controls = orbitRef.current;
+    if (!bbox || !controls) return;
+
+    const cx = bbox.min.x + bbox.range.x / 2;
+    const cy = bbox.min.y + bbox.range.y / 2;
+    const cz = bbox.min.z + bbox.range.z / 2;
+
+    controls.target.set(cx, cy, cz);
+    camera.position.set(cx, cy, cz + 2.2);
+    controls.update();
+
+    doneRef.current = true;
+  });
+
+  return null;
+}
+
 export const HeartView: React.FC<{ sliceCanvasRef?: React.RefObject<HTMLCanvasElement | null> }> = ({
   sliceCanvasRef,
 }) => {
@@ -497,7 +532,8 @@ export const HeartView: React.FC<{ sliceCanvasRef?: React.RefObject<HTMLCanvasEl
           <SlicingPlane engineRef={engineRef} bboxRef={bboxRef} sliceCanvasRef={sliceCanvasRef} orbitRef={orbitRef} />
         </Suspense>
 
-        <OrbitControls ref={orbitRef} enablePan enableZoom enableRotate minDistance={0.5} maxDistance={8} />
+        <CameraRig bboxRef={bboxRef} orbitRef={orbitRef} />
+        <OrbitControls ref={orbitRef} enablePan={false} enableZoom enableRotate minDistance={0.5} maxDistance={8} />
       </Canvas>
 
       <div
@@ -512,7 +548,7 @@ export const HeartView: React.FC<{ sliceCanvasRef?: React.RefObject<HTMLCanvasEl
           userSelect: 'none',
         }}
       >
-        3D Heart View — drag heart to rotate · right-drag plane to slice · scroll to zoom
+        3D Heart View — drag to rotate · right-drag plane to slice · scroll to zoom
       </div>
     </div>
   );
