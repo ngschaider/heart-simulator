@@ -38,13 +38,12 @@ export const SliceView: React.FC<SliceViewProps> = ({ sliceCanvasRef }) => {
     >
       <canvas
         ref={canvasRef}
-        width={128}
-        height={128}
+        width={512}
+        height={512}
         style={{
           width: '100%',
           height: '100%',
           display: 'block',
-          imageRendering: 'pixelated',
         }}
       />
       <div

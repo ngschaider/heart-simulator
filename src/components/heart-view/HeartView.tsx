@@ -182,6 +182,101 @@ function HeartMesh({
   return <primitive object={scene} />;
 }
 
+// Compute the intersection of all mesh triangles with the given slice plane.
+// Returns canvas-pixel [x1,y1,x2,y2] line segments matching the GPU slice orientation:
+// x = t1 axis (left→right), y = t2 axis flipped (top→bottom) to match canvas coords.
+// Geometry positions are used directly as world positions (no matrixWorld applied)
+// to match the same convention used by HeartMesh for bbox/voxel mapping.
+function computeMeshSliceLines(
+  scene: THREE.Object3D,
+  point: [number, number, number],
+  normal: [number, number, number],
+  halfSize: number,
+  canvasSize: number,
+): Array<[number, number, number, number]> {
+  const n = new THREE.Vector3(...normal).normalize();
+  // Match shader buildTangents: t1 = cross(ref, n), t2 = cross(n, t1)
+  const ref = Math.abs(n.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+  const t1 = new THREE.Vector3().crossVectors(ref, n).normalize();
+  const t2 = new THREE.Vector3().crossVectors(n, t1);
+
+  const ppx = point[0], ppy = point[1], ppz = point[2];
+  const t1x = t1.x, t1y = t1.y, t1z = t1.z;
+  const t2x = t2.x, t2y = t2.y, t2z = t2.z;
+  // Plane: n·(p - planePoint) = 0 → n·p = d
+  const planeD = n.x * ppx + n.y * ppy + n.z * ppz;
+  const nx = n.x, ny = n.y, nz = n.z;
+
+  const lines: Array<[number, number, number, number]> = [];
+  const va = new THREE.Vector3();
+  const vb = new THREE.Vector3();
+  const vc = new THREE.Vector3();
+  const ip = new THREE.Vector3();
+
+  scene.traverse((child) => {
+    if (!(child instanceof THREE.Mesh)) return;
+    const geo = child.geometry as THREE.BufferGeometry;
+    const pos = geo.attributes.position as THREE.BufferAttribute;
+    const idx = geo.index;
+    const count = idx ? idx.count : pos.count;
+
+    for (let i = 0; i < count; i += 3) {
+      const i0 = idx ? idx.getX(i) : i;
+      const i1 = idx ? idx.getX(i + 1) : i + 1;
+      const i2 = idx ? idx.getX(i + 2) : i + 2;
+
+      va.fromBufferAttribute(pos, i0);
+      vb.fromBufferAttribute(pos, i1);
+      vc.fromBufferAttribute(pos, i2);
+
+      const da = nx * va.x + ny * va.y + nz * va.z - planeD;
+      const db = nx * vb.x + ny * vb.y + nz * vb.z - planeD;
+      const dc = nx * vc.x + ny * vc.y + nz * vc.z - planeD;
+      const sa = da >= 0, sb = db >= 0, sc = dc >= 0;
+      if (sa === sb && sb === sc) continue;
+
+      let p0x = 0, p0y = 0, p1x = 0, p1y = 0, found = 0;
+
+      if (sa !== sb) {
+        const t = da / (da - db);
+        ip.lerpVectors(va, vb, t);
+        const dx = ip.x - ppx, dy = ip.y - ppy, dz = ip.z - ppz;
+        const cx = (dx * t1x + dy * t1y + dz * t1z) / halfSize;
+        const cy = (dx * t2x + dy * t2y + dz * t2z) / halfSize;
+        const px = (cx + 1) * 0.5 * canvasSize;
+        const py = (1 - cy) * 0.5 * canvasSize;
+        if (found++ === 0) { p0x = px; p0y = py; } else { p1x = px; p1y = py; }
+      }
+      if (sb !== sc) {
+        const t = db / (db - dc);
+        ip.lerpVectors(vb, vc, t);
+        const dx = ip.x - ppx, dy = ip.y - ppy, dz = ip.z - ppz;
+        const cx = (dx * t1x + dy * t1y + dz * t1z) / halfSize;
+        const cy = (dx * t2x + dy * t2y + dz * t2z) / halfSize;
+        const px = (cx + 1) * 0.5 * canvasSize;
+        const py = (1 - cy) * 0.5 * canvasSize;
+        if (found++ === 0) { p0x = px; p0y = py; } else { p1x = px; p1y = py; }
+      }
+      if (sa !== sc && found < 2) {
+        const t = da / (da - dc);
+        ip.lerpVectors(va, vc, t);
+        const dx = ip.x - ppx, dy = ip.y - ppy, dz = ip.z - ppz;
+        const cx = (dx * t1x + dy * t1y + dz * t1z) / halfSize;
+        const cy = (dx * t2x + dy * t2y + dz * t2z) / halfSize;
+        const px = (cx + 1) * 0.5 * canvasSize;
+        const py = (1 - cy) * 0.5 * canvasSize;
+        if (found++ === 0) { p0x = px; p0y = py; } else { p1x = px; p1y = py; }
+      }
+
+      if (found >= 2) lines.push([p0x, p0y, p1x, p1y]);
+    }
+  });
+
+  return lines;
+}
+
+const SLICE_HALF_SIZE = 1.0; // matches renderSlice() default halfSize
+
 /**
  * Slicing plane with a live excitation cross-section texture.
  *
@@ -203,12 +298,15 @@ function SlicingPlane({
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   orbitRef?: React.RefObject<any>;
 }) {
+  const { scene: meshScene } = useGLTF('/VH_M_Heart.glb');
   const slicingPlane = useSimulatorStore((s) => s.slicingPlane);
   const setSlicingPlane = useSimulatorStore((s) => s.setSlicingPlane);
   const { camera, gl } = useThree();
 
   const sliceBuffer = useRef(new Uint8Array(SLICE_SIZE * SLICE_SIZE * 4));
   const frameRef = useRef(0);
+  const meshLinesRef = useRef<Array<[number, number, number, number]>>([]);
+  const lastSlicePlaneRef = useRef<{ point: [number, number, number]; normal: [number, number, number] } | null>(null);
 
   // Keep a ref to the latest slicingPlane so drag callbacks don't go stale
   const slicingPlaneRef = useRef(slicingPlane);
@@ -270,6 +368,30 @@ function SlicingPlane({
       }
     }
     ctx.putImageData(imageData, 0, 0);
+
+    // Recompute mesh outline only when the slice plane moves
+    const lp = lastSlicePlaneRef.current;
+    const planeChanged = !lp ||
+      lp.point[0] !== slicingPlane.point[0] || lp.point[1] !== slicingPlane.point[1] || lp.point[2] !== slicingPlane.point[2] ||
+      lp.normal[0] !== slicingPlane.normal[0] || lp.normal[1] !== slicingPlane.normal[1] || lp.normal[2] !== slicingPlane.normal[2];
+
+    if (planeChanged) {
+      meshLinesRef.current = computeMeshSliceLines(meshScene, slicingPlane.point, slicingPlane.normal, SLICE_HALF_SIZE, SLICE_SIZE);
+      lastSlicePlaneRef.current = { point: [...slicingPlane.point] as [number, number, number], normal: [...slicingPlane.normal] as [number, number, number] };
+    }
+
+    // Draw mesh slice outlines over the voxel-based chamber coloring
+    if (meshLinesRef.current.length > 0) {
+      ctx.strokeStyle = 'rgba(255, 220, 180, 0.75)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      for (const [x1, y1, x2, y2] of meshLinesRef.current) {
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+      }
+      ctx.stroke();
+    }
+
     texture.needsUpdate = true;
   });
 
