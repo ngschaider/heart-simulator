@@ -1,4 +1,4 @@
-﻿	// Shader source strings for the simulation pipeline.
+	// Shader source strings for the simulation pipeline.
 	// Slice 2: Full-screen quad vertex shader + animated test fragment shader.
 	// Slice 3: Aliev-Panfilov excitable media model on 3D voxel grid.
 
@@ -258,9 +258,10 @@
 	  neighbor = readVoxel(x, y, z + 1); diffusion += neighbor.r - u;
 	  neighbor = readVoxel(x, y, z - 1); diffusion += neighbor.r - u;
 
-	  // Diffusion coefficient from conduction velocity
-	  // D = cv * dt / (dx * dx), tuned for stability
-	  float D = u_cv * u_dt * 0.001;
+	  // Diffusion coefficient. Factor 4.0 calibrated so cv=700 gives a wave that
+	  // crosses the 112-voxel active region in ~1 beat period. Clamped at 30.0 to
+	  // keep FTCS Courant number D*dt <= 1/6 stable across the full cv slider range.
+	  float D = clamp(u_cv * u_dt * 4.0, 0.0, 30.0);
 
 	  // ── Aliev-Panfilov reaction terms ──
 	  // Parameters (tuned for cardiac tissue)
