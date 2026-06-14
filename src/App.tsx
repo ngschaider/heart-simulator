@@ -64,10 +64,13 @@ const styles: Record<string, React.CSSProperties> = {
     flex: 1,
     display: 'flex',
     flexDirection: 'column',
+    overflow: 'hidden',
   },
   dualView: {
     flex: 1,
     display: 'flex',
+    minHeight: 0,
+    overflow: 'hidden',
   },
 };
 
