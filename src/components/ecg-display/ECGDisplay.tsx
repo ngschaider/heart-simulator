@@ -123,135 +123,196 @@ interface ECGCanvasProps {
 
 const ECGCanvas: React.FC<ECGCanvasProps> = ({ data, duration, gain, paperSpeed, height = 200 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const zoom = useRef(1);
+  const pan = useRef({ x: 0, y: 0 });
+  const drag = useRef({ active: false, startX: 0, startY: 0, startPanX: 0, startPanY: 0 });
+  const needsDrawRef = useRef(true);
+
+  const toCSS = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+  };
+
+  const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
+    e.preventDefault();
+    const { x, y } = toCSS(e);
+    const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+    const newZoom = Math.min(Math.max(zoom.current * factor, 0.5), 20);
+    pan.current = {
+      x: x - (x - pan.current.x) * (newZoom / zoom.current),
+      y: y - (y - pan.current.y) * (newZoom / zoom.current),
+    };
+    zoom.current = newZoom;
+    needsDrawRef.current = true;
+  };
+
+  const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const { x, y } = toCSS(e);
+    drag.current = { active: true, startX: x, startY: y, startPanX: pan.current.x, startPanY: pan.current.y };
+  };
+
+  const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (!drag.current.active) return;
+    const { x, y } = toCSS(e);
+    pan.current = {
+      x: drag.current.startPanX + (x - drag.current.startX),
+      y: drag.current.startPanY + (y - drag.current.startY),
+    };
+    needsDrawRef.current = true;
+  };
+
+  const handleMouseUp = () => { drag.current.active = false; };
+
+  const handleDoubleClick = () => {
+    zoom.current = 1;
+    pan.current = { x: 0, y: 0 };
+    needsDrawRef.current = true;
+  };
 
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas || data.length === 0) return;
+    zoom.current = 1;
+    pan.current = { x: 0, y: 0 };
+    needsDrawRef.current = true;
 
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+    let animId: number;
 
-    // CSS display size
-    const rect = canvas.getBoundingClientRect();
-    const dpr = window.devicePixelRatio || 1;
-    canvas.width = rect.width * dpr;
-    canvas.height = rect.height * dpr;
-    ctx.scale(dpr, dpr);
+    const loop = () => {
+      animId = requestAnimationFrame(loop);
+      if (!needsDrawRef.current) return;
+      needsDrawRef.current = false;
 
-    const w = rect.width;
-    const h = rect.height;
+      const canvas = canvasRef.current;
+      if (!canvas || data.length === 0) return;
 
-    // ECG paper conventions
-    // Standard ECG: 25 mm/s paper speed, 10 mm/mV gain
-    const mmPerSec = paperSpeed; // 25 mm/s
-    const mmPerMv = gain; // 10 mm/mV  (gain = "10 mm per mV")
-    const gridMajorMm = 5; // 5mm major grid
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
 
-    // Compute pixel scaling
-    const totalMmWide = duration * mmPerSec; // mm of paper shown
-    const totalMmTall = (4 / 3) * totalMmWide; // keep 4:3 aspect
-    const pxPerMmX = w / totalMmWide;
-    const pxPerMmY = h / totalMmTall;
-    const pxPerMm = Math.min(pxPerMmX, pxPerMmY);
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return;
 
-    const ox = (w - totalMmWide * pxPerMm) / 2; // origin x (center horizontally)
-    const oy = h / 2; // origin y (center vertically)
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = rect.width * dpr;
+      canvas.height = rect.height * dpr;
+      ctx.scale(dpr, dpr);
 
-    // ── Background ──
-    ctx.fillStyle = '#fffef0'; // warm paper white
-    ctx.fillRect(0, 0, w, h);
+      const w = rect.width;
+      const h = rect.height;
 
-    // ── Minor grid (1mm) —— pink/red ──
-    ctx.strokeStyle = '#ffd0d0';
-    ctx.lineWidth = 0.5;
-    for (let mm = 0; mm <= totalMmGrid(totalMmWide); mm++) {
-      const x = ox + mm * pxPerMm;
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, h);
-      ctx.stroke();
-    }
-    for (let mm = -totalMmGrid(totalMmTall) / 2; mm <= totalMmGrid(totalMmTall) / 2; mm++) {
-      const y = oy + mm * pxPerMm;
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(w, y);
-      ctx.stroke();
-    }
+      // ECG paper conventions
+      const mmPerSec = paperSpeed;
+      const mmPerMv = gain;
+      const gridMajorMm = 5;
+      const totalMmWide = duration * mmPerSec;
+      const totalMmTall = (4 / 3) * totalMmWide;
+      const pxPerMmX = w / totalMmWide;
+      const pxPerMmY = h / totalMmTall;
+      const pxPerMm = Math.min(pxPerMmX, pxPerMmY);
 
-    // ── Major grid (5mm) —— darker red ──
-    ctx.strokeStyle = '#ffb0b0';
-    ctx.lineWidth = 1;
-    for (let mm = 0; mm <= totalMmGrid(totalMmWide); mm += gridMajorMm) {
-      const x = ox + mm * pxPerMm;
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, h);
-      ctx.stroke();
-    }
-    for (let mm = -totalMmGrid(totalMmTall) / 2; mm <= totalMmGrid(totalMmTall) / 2; mm += gridMajorMm) {
-      const y = oy + mm * pxPerMm;
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(w, y);
-      ctx.stroke();
-    }
+      const ox = (w - totalMmWide * pxPerMm) / 2;
+      const oy = h / 2;
 
-    // ── Baseline ──
-    ctx.strokeStyle = '#ccaaaa';
-    ctx.lineWidth = 0.5;
-    ctx.setLineDash([4, 4]);
-    ctx.beginPath();
-    ctx.moveTo(0, oy);
-    ctx.lineTo(w, oy);
-    ctx.stroke();
-    ctx.setLineDash([]);
+      ctx.save();
+      ctx.translate(pan.current.x, pan.current.y);
+      ctx.scale(zoom.current, zoom.current);
 
-    // ── ECG trace —— dark green (classic ECG display) ──
-    ctx.strokeStyle = '#006400';
-    ctx.lineWidth = 2;
-    ctx.lineJoin = 'round';
-    ctx.beginPath();
+      // ── Background ──
+      ctx.fillStyle = '#fffef0';
+      ctx.fillRect(0, 0, w, h);
 
-    const samplesPerSec = data.length / duration;
-    let first = true;
-    for (let i = 0; i < data.length; i++) {
-      const t = i / samplesPerSec;
-      const x = ox + (t * mmPerSec) * pxPerMm;
-      const y = oy - (data[i] / mmPerMv) * pxPerMm * 10; // scale to mm
-
-      if (first) {
-        ctx.moveTo(x, y);
-        first = false;
-      } else {
-        ctx.lineTo(x, y);
+      // ── Minor grid (1mm) ──
+      ctx.strokeStyle = '#ffd0d0';
+      ctx.lineWidth = 0.5;
+      for (let mm = 0; mm <= totalMmGrid(totalMmWide); mm++) {
+        const x = ox + mm * pxPerMm;
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, h);
+        ctx.stroke();
       }
-    }
-    ctx.stroke();
+      for (let mm = -totalMmGrid(totalMmTall) / 2; mm <= totalMmGrid(totalMmTall) / 2; mm++) {
+        const y = oy + mm * pxPerMm;
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(w, y);
+        ctx.stroke();
+      }
 
-    // ── Time axis labels (every second) ──
-    ctx.fillStyle = '#666';
-    ctx.font = '10px monospace';
-    ctx.textAlign = 'center';
-    for (let s = 0; s <= duration; s++) {
-      const x = ox + (s * mmPerSec) * pxPerMm;
-      ctx.fillText(`${s}s`, x, h - 4);
-
-      // Tick mark
-      ctx.strokeStyle = '#999';
+      // ── Major grid (5mm) ──
+      ctx.strokeStyle = '#ffb0b0';
       ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(x, oy - 3);
-      ctx.lineTo(x, oy + 3);
-      ctx.stroke();
-    }
+      for (let mm = 0; mm <= totalMmGrid(totalMmWide); mm += gridMajorMm) {
+        const x = ox + mm * pxPerMm;
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, h);
+        ctx.stroke();
+      }
+      for (let mm = -totalMmGrid(totalMmTall) / 2; mm <= totalMmGrid(totalMmTall) / 2; mm += gridMajorMm) {
+        const y = oy + mm * pxPerMm;
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(w, y);
+        ctx.stroke();
+      }
 
+      // ── Baseline ──
+      ctx.strokeStyle = '#ccaaaa';
+      ctx.lineWidth = 0.5;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(0, oy);
+      ctx.lineTo(w, oy);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // ── ECG trace ──
+      ctx.strokeStyle = '#006400';
+      ctx.lineWidth = 2;
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+
+      const samplesPerSec = data.length / duration;
+      let first = true;
+      for (let i = 0; i < data.length; i++) {
+        const t = i / samplesPerSec;
+        const x = ox + (t * mmPerSec) * pxPerMm;
+        const y = oy - (data[i] / mmPerMv) * pxPerMm * 10;
+        if (first) { ctx.moveTo(x, y); first = false; } else { ctx.lineTo(x, y); }
+      }
+      ctx.stroke();
+
+      // ── Time axis labels (every second) ──
+      ctx.fillStyle = '#666';
+      ctx.font = '10px monospace';
+      ctx.textAlign = 'center';
+      for (let s = 0; s <= duration; s++) {
+        const x = ox + (s * mmPerSec) * pxPerMm;
+        ctx.fillText(`${s}s`, x, h - 4);
+        ctx.strokeStyle = '#999';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(x, oy - 3);
+        ctx.lineTo(x, oy + 3);
+        ctx.stroke();
+      }
+
+      ctx.restore();
+    };
+
+    animId = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(animId);
   }, [data, duration, gain, paperSpeed]);
 
   return (
     <canvas
       ref={canvasRef}
-      style={{ width: '100%', height: `${height}px`, display: 'block' }}
+      style={{ width: '100%', height: `${height}px`, display: 'block', cursor: 'grab' }}
+      onWheel={handleWheel}
+      onMouseDown={handleMouseDown}
+      onMouseMove={handleMouseMove}
+      onMouseUp={handleMouseUp}
+      onMouseLeave={handleMouseUp}
+      onDoubleClick={handleDoubleClick}
     />
   );
 };
