@@ -12,6 +12,7 @@ import { useSimulatorStore } from '../../store';
 import { projectDipoleToLead } from '../../ecg/ecg-computation';
 import type { Lead } from '../../types';
 import { STRINGS } from '../../constants/strings';
+import { LEAD_MODES } from '../../constants/simulation';
 
 // ── Synthetic ECG dipole generator ──────────────────────────────────────────
 // Produces a physiologically plausible PQRST waveform dipole over time.
@@ -117,9 +118,10 @@ interface ECGCanvasProps {
   duration: number;
   gain: number;
   paperSpeed: number;
+  height?: number;
 }
 
-const ECGCanvas: React.FC<ECGCanvasProps> = ({ data, duration, gain, paperSpeed }) => {
+const ECGCanvas: React.FC<ECGCanvasProps> = ({ data, duration, gain, paperSpeed, height = 200 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
@@ -249,15 +251,20 @@ const ECGCanvas: React.FC<ECGCanvasProps> = ({ data, duration, gain, paperSpeed 
   return (
     <canvas
       ref={canvasRef}
-      style={{ width: '100%', height: '200px', display: 'block' }}
+      style={{ width: '100%', height: `${height}px`, display: 'block' }}
     />
   );
 };
 
 // ── Main Component ────────────────────────────────────────────────────────────
 
+interface LeadTrace {
+  lead: Lead;
+  data: number[];
+}
+
 export const ECGDisplay: React.FC = () => {
-  const lead = useSimulatorStore((s) => s.ecgConfig.lead);
+  const leadMode = useSimulatorStore((s) => s.ecgConfig.leadMode);
   const captureDuration = useSimulatorStore((s) => s.ecgConfig.captureDuration);
   const amplitudeGain = useSimulatorStore((s) => s.ecgConfig.amplitudeGain);
   const paperSpeed = useSimulatorStore((s) => s.ecgConfig.paperSpeed);
@@ -266,26 +273,30 @@ export const ECGDisplay: React.FC = () => {
   const startMeasurement = useSimulatorStore((s) => s.startMeasurement);
   const finishMeasurement = useSimulatorStore((s) => s.finishMeasurement);
 
-  const [displayData, setDisplayData] = useState<number[]>([]);
+  const [traces, setTraces] = useState<LeadTrace[]>([]);
+
+  const modeConfig = LEAD_MODES.find((m) => m.id === leadMode);
+  const activeLeads = modeConfig?.leads ?? ['II'];
+  const canvasHeight = activeLeads.length >= 7 ? 100 : activeLeads.length >= 2 ? 140 : 200;
 
   const handleMeasure = useCallback(() => {
     startMeasurement();
 
-    // Generate the ECG signal immediately.
-    // In a future iteration, we'd sample from the GPU voxel grid over the
-    // capture duration; for the MVP synthesise from the dipole model.
-    const cycles = generateCardiacCycle(heartRate, lead);
-    const totalSamples = Math.floor(captureDuration * 1000); // 1ms resolution
-    const data: number[] = [];
+    const totalSamples = Math.floor(captureDuration * 1000);
+    const allTraces = activeLeads.map((l) => {
+      const cycles = generateCardiacCycle(heartRate, l);
+      const data: number[] = [];
+      for (let i = 0; i < totalSamples; i++) {
+        data.push(cycles[i % cycles.length].value);
+      }
+      return { lead: l, data };
+    });
 
-    for (let i = 0; i < totalSamples; i++) {
-      const cycleTime = i % cycles.length;
-      data.push(cycles[cycleTime].value);
-    }
+    setTraces(allTraces);
+    finishMeasurement(allTraces[0]?.data ?? []);
+  }, [startMeasurement, finishMeasurement, heartRate, activeLeads, captureDuration]);
 
-    setDisplayData(data);
-    finishMeasurement(data);
-  }, [startMeasurement, finishMeasurement, heartRate, lead, captureDuration]);
+  const modeLabel = modeConfig?.label ?? leadMode;
 
   return (
     <div
@@ -312,19 +323,29 @@ export const ECGDisplay: React.FC = () => {
           {measurement.isCapturing ? STRINGS.capturing : STRINGS.measureECG}
         </button>
         <span style={{ color: '#999', fontSize: '0.8rem' }}>
-          Lead {lead} · {captureDuration}s · {paperSpeed} mm/s
+          {modeLabel} · {captureDuration}s · {paperSpeed} mm/s
         </span>
       </div>
-      {displayData.length > 0 ? (
-        <ECGCanvas
-          data={displayData}
-          duration={captureDuration}
-          gain={amplitudeGain}
-          paperSpeed={paperSpeed}
-        />
+      {traces.length > 0 ? (
+        <div style={{ overflowY: 'auto', maxHeight: 480 }}>
+          {traces.map(({ lead: l, data }) => (
+            <div key={l} style={{ borderTop: '1px solid #1a1a2e' }}>
+              <div style={{ padding: '2px 8px', color: '#666', fontSize: '0.7rem', fontFamily: 'monospace' }}>
+                Lead {l}
+              </div>
+              <ECGCanvas
+                data={data}
+                duration={captureDuration}
+                gain={amplitudeGain}
+                paperSpeed={paperSpeed}
+                height={canvasHeight}
+              />
+            </div>
+          ))}
+        </div>
       ) : (
         <div style={{ padding: '20px 16px', color: '#555', textAlign: 'center', fontSize: '0.85rem' }}>
-          Press "{STRINGS.measureECG}" to capture an ECG trace
+          Press &ldquo;{STRINGS.measureECG}&rdquo; to capture an ECG trace
         </div>
       )}
     </div>
