@@ -324,8 +324,18 @@ function SlicingPlane({
     return c;
   }, []);
 
-  // Expose the slice canvas to the sibling SliceView
-  if (sliceCanvasRef) sliceCanvasRef.current = canvas;
+  // Separate canvas for SliceView — never touched by WebGL so drawImage always
+  // reads the latest putImageData pixels (some GPU paths discard the CPU-side
+  // buffer of the texture-source canvas after texImage2D upload).
+  const displayCanvas = useMemo(() => {
+    const c = document.createElement('canvas');
+    c.width = SLICE_SIZE;
+    c.height = SLICE_SIZE;
+    return c;
+  }, []);
+
+  // Expose the display canvas (not the texture canvas) to the sibling SliceView
+  if (sliceCanvasRef) sliceCanvasRef.current = displayCanvas;
 
   const texture = useMemo(() => new THREE.CanvasTexture(canvas), [canvas]);
 
@@ -393,6 +403,24 @@ function SlicingPlane({
     }
 
     texture.needsUpdate = true;
+
+    // Mirror the composited frame to the display canvas (SliceView reads from
+    // this canvas). Written via putImageData so it's never a WebGL texture
+    // source and the CPU pixel buffer is always current for drawImage reads.
+    const displayCtx = displayCanvas.getContext('2d');
+    if (displayCtx) {
+      displayCtx.putImageData(imageData, 0, 0);
+      if (meshLinesRef.current.length > 0) {
+        displayCtx.strokeStyle = 'rgba(255, 220, 180, 0.75)';
+        displayCtx.lineWidth = 1.5;
+        displayCtx.beginPath();
+        for (const [x1, y1, x2, y2] of meshLinesRef.current) {
+          displayCtx.moveTo(x1, y1);
+          displayCtx.lineTo(x2, y2);
+        }
+        displayCtx.stroke();
+      }
+    }
   });
 
   // Right-click drag-to-translate: move the plane along its normal when the user right-drags it.
