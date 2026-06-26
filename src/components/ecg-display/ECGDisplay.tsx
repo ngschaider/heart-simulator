@@ -292,6 +292,7 @@ export const ECGDisplay: React.FC = () => {
       style={{
         background: '#0a0a1a',
         borderTop: '1px solid #333',
+        flexShrink: 0,
       }}
     >
       <div style={{ padding: '8px 16px', display: 'flex', alignItems: 'center', gap: 12 }}>
