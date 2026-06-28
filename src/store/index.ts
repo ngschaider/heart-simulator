@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import type {
   SimulationParams,
   SlicingPlane,
+  MeshCutMode,
   ECGConfig,
   Lead,
   LeadMode,
@@ -40,6 +41,10 @@ export interface SimulatorState {
   slicingPlane: SlicingPlane;
   setSlicingPlane: (plane: Partial<SlicingPlane>) => void;
   resetSlicingPlane: () => void;
+
+  // Mesh cut mode
+  meshCutMode: MeshCutMode;
+  setMeshCutMode: (mode: MeshCutMode) => void;
 
   // ECG config
   ecgConfig: ECGConfig;
@@ -117,6 +122,10 @@ export const useSimulatorStore = create<SimulatorState>((set) => ({
       slicingPlane: { ...state.slicingPlane, ...plane },
     })),
   resetSlicingPlane: () => set({ slicingPlane: DEFAULT_SLICING_PLANE }),
+
+  // Mesh cut mode
+  meshCutMode: 'none',
+  setMeshCutMode: (mode) => set({ meshCutMode: mode }),
 
   // ECG config
   ecgConfig: DEFAULT_ECG_CONFIG,

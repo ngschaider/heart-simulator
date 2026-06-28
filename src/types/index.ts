@@ -25,6 +25,8 @@ export interface SlicingPlane {
   normal: [number, number, number];
 }
 
+export type MeshCutMode = 'none' | 'front' | 'back';
+
 export type Lead =
   | 'I'
   | 'II'

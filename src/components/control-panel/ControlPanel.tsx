@@ -10,7 +10,7 @@ import React, { useState } from 'react';
 import { useSimulatorStore } from '../../store';
 import { STRINGS } from '../../constants/strings';
 import { DEFAULT_SLICING_PLANE, PREDEFINED_BLOCK_REGIONS, PRESETS, LEAD_MODES } from '../../constants/simulation';
-import type { LeadMode } from '../../types';
+import type { LeadMode, MeshCutMode } from '../../types';
 
 // ── SliderRow ────────────────────────────────────────────────────────────────
 
@@ -160,6 +160,35 @@ const sliceOrientationButtonStyle: React.CSSProperties = {
   textAlign: 'center',
 };
 
+const meshCutButtonBaseStyle: React.CSSProperties = {
+  flex: 1,
+  padding: '6px 4px',
+  border: '1px solid #333',
+  borderRadius: '4px',
+  fontSize: '0.72rem',
+  cursor: 'pointer',
+  textAlign: 'center',
+};
+
+const meshCutButtonInactiveStyle: React.CSSProperties = {
+  ...meshCutButtonBaseStyle,
+  background: '#0a0a1a',
+  color: '#aaa',
+};
+
+const meshCutButtonActiveStyle: React.CSSProperties = {
+  ...meshCutButtonBaseStyle,
+  background: '#1a2a4a',
+  color: '#88aaff',
+  border: '1px solid #4a6cf7',
+};
+
+const MESH_CUT_MODES: { label: string; mode: MeshCutMode }[] = [
+  { label: STRINGS.noCut,    mode: 'none' },
+  { label: STRINGS.cutFront, mode: 'front' },
+  { label: STRINGS.cutBack,  mode: 'back' },
+];
+
 // ── ControlPanel ─────────────────────────────────────────────────────────────
 
 export const ControlPanel: React.FC = () => {
@@ -181,6 +210,8 @@ export const ControlPanel: React.FC = () => {
   const toggleRunning = useSimulatorStore((s) => s.toggleRunning);
   const setSlicingPlane = useSimulatorStore((s) => s.setSlicingPlane);
   const resetSlicingPlane = useSimulatorStore((s) => s.resetSlicingPlane);
+  const meshCutMode = useSimulatorStore((s) => s.meshCutMode);
+  const setMeshCutMode = useSimulatorStore((s) => s.setMeshCutMode);
   const addBlockRegion = useSimulatorStore((s) => s.addBlockRegion);
   const removeBlockRegion = useSimulatorStore((s) => s.removeBlockRegion);
   const loadPreset = useSimulatorStore((s) => s.loadPreset);
@@ -294,6 +325,17 @@ export const ControlPanel: React.FC = () => {
               onClick={() => setSlicingPlane({ normal, point: DEFAULT_SLICING_PLANE.point })}
               style={sliceOrientationButtonStyle}
               title={label}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <div style={{ display: 'flex', gap: '6px', marginBottom: '8px' }}>
+          {MESH_CUT_MODES.map(({ label, mode }) => (
+            <button
+              key={mode}
+              onClick={() => setMeshCutMode(mode)}
+              style={meshCutMode === mode ? meshCutButtonActiveStyle : meshCutButtonInactiveStyle}
             >
               {label}
             </button>

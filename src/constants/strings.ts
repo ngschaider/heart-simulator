@@ -31,6 +31,9 @@ export const STRINGS = {
   axial: 'Axial (XY)',
   coronal: 'Coronal (XZ)',
   sagittal: 'Sagittal (YZ)',
+  noCut: 'No Cut',
+  cutFront: 'Cut Front',
+  cutBack: 'Cut Back',
 
   // Block Regions
   blockRegions: 'Conduction Blocks',
