@@ -81,6 +81,10 @@ _Avoid_: blood pool (use Chamber Cavity), lumen
 ### Slicing Plane
 The learner can position and orient a **slicing plane** through the 3D heart model to examine internal electrical activity. The slice is rendered as a colored cross-section showing excitation state within the myocardial wall. The learner can translate and rotate the plane to explore any internal region.
 
+### Heart Dissection Mode
+The learner can choose to dissect the 3D heart model by removing the mesh geometry on one side of the slicing plane. Three states: **No Cut** (full heart visible), **Cut Front** (geometry on the normal-facing side removed), **Cut Back** (geometry on the opposite side removed). The slicing plane's cross-section texture serves as the visual cut face, showing the excitation state at the cut surface. Dissection mode is independent of the slicing plane's position and orientation — the learner can move the plane freely while in any dissection state.
+_Avoid_: clipping mode, section mode
+
 ### Dual-View Visualization
 The simulator presents two linked views of the same volumetric simulation state:
 1. **3D Heart View** — The anatomical 3D heart model, rendered with the slicing plane cutting through it. The cut surface shows the excitation state inside the heart wall. The external heart surface may also show excitation coloring (semi-transparent).

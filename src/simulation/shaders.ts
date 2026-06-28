@@ -192,9 +192,9 @@
 
 	// Atlas layout constants
 	const float TILES_X = 16.0;
-	const float TILES_Y = 8.0;
-	const float TEX_WIDTH = 2048.0;
-	const float TEX_HEIGHT = 1024.0;
+	const float TILES_Y = 16.0;
+	const float TEX_WIDTH = 4096.0;
+	const float TEX_HEIGHT = 4096.0;
 
 	// Convert 3D voxel coordinates to 2D texture coordinates
 	vec2 voxelToUV(int x, int y, int z) {
@@ -291,11 +291,14 @@
 	  newV = clamp(newV, 0.0, 1.0);
 
 	  // ── SA Node stimulation ──
-	  // SA node: VH frac [0.223, 0.946, 0.366] → voxel (33, 114, 49)
-	  // Superior right atrium near SVC junction (PADDING=8, ACTIVE_SIZE=112).
-	  // Verified against heart-volume.bin: label 7 (RA wall) at this voxel.
-	  int saX = 33, saY = 114, saZ = 49;
-	  float saRadius = 3.0;
+	  // SA node at VH frac [0.223, 0.946, 0.366], superior right atrium near SVC junction.
+	  // Position derived from fractions so it stays correct at any grid resolution.
+	  float _pad = u_gridSize / 16.0;
+	  float _act = u_gridSize - 2.0 * _pad;
+	  int saX = int(round(_pad + 0.223 * _act));
+	  int saY = int(round(_pad + 0.946 * _act));
+	  int saZ = int(round(_pad + 0.366 * _act));
+	  float saRadius = u_gridSize / 128.0 * 3.0;
 	  float distToSA = distance(vec3(float(x), float(y), float(z)),
 	                             vec3(float(saX), float(saY), float(saZ)));
 
@@ -349,15 +352,14 @@
 	in vec2 v_texcoord;
 	out vec4 fragColor;
 
-	const float TEX_WIDTH = 2048.0;
-	const float TEX_HEIGHT = 1024.0;
+	const float TEX_WIDTH = 4096.0;
+	const float TEX_HEIGHT = 4096.0;
 
-	// Per-chamber wall tint colors (resting-state base, tunable)
-	const vec3 LV_TINT  = vec3(0.55, 0.02, 0.06); // deep crimson
-	const vec3 RV_TINT  = vec3(0.50, 0.15, 0.05); // brick red
-	const vec3 LA_TINT  = vec3(0.65, 0.12, 0.30); // rose
-	const vec3 RA_TINT  = vec3(0.70, 0.28, 0.20); // salmon
-	const vec3 IVS_TINT = vec3(0.45, 0.38, 0.35); // warm grey
+	const vec3 LV_TINT  = vec3(0.55, 0.02, 0.06);
+	const vec3 RV_TINT  = vec3(0.50, 0.15, 0.05);
+	const vec3 LA_TINT  = vec3(0.65, 0.12, 0.30);
+	const vec3 RA_TINT  = vec3(0.70, 0.28, 0.20);
+	const vec3 IVS_TINT = vec3(0.45, 0.38, 0.35);
 	const vec3 CAVITY_COLOR = vec3(0.03, 0.01, 0.01);
 
 	void buildTangents(vec3 n, out vec3 t1, out vec3 t2) {
@@ -366,13 +368,34 @@
 	  t2 = cross(n, t1);
 	}
 
-	vec2 voxelToUV(float vx, float vy, float vz) {
-	  float z = floor(vz + 0.5);
-	  float tileX = mod(z, 16.0);
-	  float tileY = floor(z / 16.0);
-	  float px = floor(vx + 0.5) + tileX * u_gridSize + 0.5;
-	  float py = floor(vy + 0.5) + tileY * u_gridSize + 0.5;
+	// Map integer voxel position to atlas UV (nearest-neighbor center of texel)
+	vec2 voxelToUV(int ix, int iy, int iz) {
+	  float tileX = mod(float(iz), 16.0);
+	  float tileY = floor(float(iz) / 16.0);
+	  float px = float(ix) + tileX * u_gridSize + 0.5;
+	  float py = float(iy) + tileY * u_gridSize + 0.5;
 	  return vec2(px / TEX_WIDTH, py / TEX_HEIGHT);
+	}
+
+	// Sample state at a clamped integer voxel position
+	vec4 sampleStateAt(int ix, int iy, int iz) {
+	  ix = clamp(ix, 0, int(u_gridSize) - 1);
+	  iy = clamp(iy, 0, int(u_gridSize) - 1);
+	  iz = clamp(iz, 0, int(u_gridSize) - 1);
+	  return texture(u_state, voxelToUV(ix, iy, iz));
+	}
+
+	// Trilinear interpolation of simulation state across the 8 surrounding voxels
+	vec4 sampleStateTrilinear(vec3 vf) {
+	  int x0 = int(floor(vf.x)), y0 = int(floor(vf.y)), z0 = int(floor(vf.z));
+	  float wx = vf.x - float(x0), wy = vf.y - float(y0), wz = vf.z - float(z0);
+	  return mix(
+	    mix(mix(sampleStateAt(x0,   y0,   z0), sampleStateAt(x0+1, y0,   z0), wx),
+	        mix(sampleStateAt(x0,   y0+1, z0), sampleStateAt(x0+1, y0+1, z0), wx), wy),
+	    mix(mix(sampleStateAt(x0,   y0,   z0+1), sampleStateAt(x0+1, y0,   z0+1), wx),
+	        mix(sampleStateAt(x0,   y0+1, z0+1), sampleStateAt(x0+1, y0+1, z0+1), wx), wy),
+	    wz
+	  );
 	}
 
 	void main() {
@@ -380,12 +403,10 @@
 	  vec3 t1, t2;
 	  buildTangents(n, t1, t2);
 
-	  // UV [0,1] to world position on the cutting plane
 	  vec3 worldPos = u_planePoint
 	    + (v_texcoord.x - 0.5) * 2.0 * u_halfSize * t1
 	    + (v_texcoord.y - 0.5) * 2.0 * u_halfSize * t2;
 
-	  // World to voxel coordinates
 	  vec3 vf = u_padding + (worldPos - u_bboxMin) / max(u_bboxRange, vec3(0.001)) * u_activeSize;
 
 	  if (any(lessThan(vf, vec3(0.5))) || any(greaterThanEqual(vf, vec3(u_gridSize - 0.5)))) {
@@ -393,24 +414,20 @@
 	    return;
 	  }
 
-	  vec2 uv = voxelToUV(vf.x, vf.y, vf.z);
+	  // Label: nearest-neighbor so anatomical boundaries stay sharp
+	  int ix = int(round(vf.x)), iy = int(round(vf.y)), iz = int(round(vf.z));
+	  int label = int(round(texture(u_label, voxelToUV(ix, iy, iz)).r * 255.0));
 
-	  // Decode label: R8 byte to integer (0-9)
-	  int label = int(round(texture(u_label, uv).r * 255.0));
-
-	  // Outside (label 0) renders as transparent background
 	  if (label == 0) {
 	    fragColor = vec4(0.0, 0.0, 0.0, 0.0);
 	    return;
 	  }
 
-	  // Even non-zero (2,4,6,8) are cavity voxels - render near-black hollow
 	  if (label % 2 == 0) {
 	    fragColor = vec4(CAVITY_COLOR, 0.95);
 	    return;
 	  }
 
-	  // Odd (1,3,5,7,9) are wall/IVS - render with per-chamber tint + excitation
 	  vec3 tint;
 	  if (label == 1)      tint = LV_TINT;
 	  else if (label == 3) tint = RV_TINT;
@@ -418,7 +435,8 @@
 	  else if (label == 7) tint = RA_TINT;
 	  else                 tint = IVS_TINT;
 
-	  vec4 s = texture(u_state, uv);
+	  // State: trilinear interpolation for smooth excitation wavefronts
+	  vec4 s = sampleStateTrilinear(vf);
 	  float exc = s.r;
 	  float rec = s.g;
 
@@ -439,74 +457,52 @@
 	`;
 
 	/**
-	 * 2D projection shader — renders the 3D simulation volume as a flat 2D image.
+	 * Vertex color lookup shader.
 	 *
-	 * Takes the 3D state texture and produces a max-intensity projection
-	 * along the Z axis, mapping excitation to a color gradient.
-	 *
-	 * Color mapping:
-	 *   Resting (u ≈ 0) → dark blue/black
-	 *   Depolarized (u ≈ 1) → bright red/yellow
-	 *   Repolarizing (u decreasing, v high) → purple/magenta
+	 * The 512×512 position texture stores one vertex per texel: (vx, vy, vz, unused)
+	 * as RGBA8 values 0–255. For each texel the shader samples the simulation atlas
+	 * at that voxel position and outputs the excitation color for that vertex.
+	 * The result is read back to CPU and applied to Three.js vertex color attributes.
 	 */
-	export const FRAGMENT_SHADER_PROJECTION = `#version 300 es
+	export const FRAGMENT_SHADER_VERTEX_COLORS = `#version 300 es
 	precision highp float;
 
+	uniform sampler2D u_positions;
 	uniform sampler2D u_state;
 	uniform float u_gridSize;
 
 	in vec2 v_texcoord;
 	out vec4 fragColor;
 
-	const float TILES_X = 16.0;
-	const float TILES_Y = 8.0;
-	const float TEX_WIDTH = 2048.0;
-	const float TEX_HEIGHT = 1024.0;
-
-	vec2 voxelToUV(int x, int y, int z) {
-	  float tileX = float(z % 16);
-	  float tileY = float(z / 16);
-	  float pixX = float(x) + tileX * u_gridSize + 0.5;
-	  float pixY = float(y) + tileY * u_gridSize + 0.5;
-	  return vec2(pixX / TEX_WIDTH, pixY / TEX_HEIGHT);
-	}
+	const float TEX_WIDTH = 4096.0;
+	const float TEX_HEIGHT = 4096.0;
 
 	void main() {
-	  // Map fragment to xy position in the grid
-	  int x = int(gl_FragCoord.x / u_gridSize * u_gridSize);
-	  int y = int(gl_FragCoord.y / u_gridSize * u_gridSize);
+	  vec4 p = texture(u_positions, v_texcoord);
+	  int vx = int(p.r * 255.0 + 0.5);
+	  int vy = int(p.g * 255.0 + 0.5);
+	  int vz = int(p.b * 255.0 + 0.5);
 
-	  // Max-intensity projection along Z
-	  float maxU = 0.0;
-	  float maxV = 0.0;
+	  float tileX = mod(float(vz), 16.0);
+	  float tileY = floor(float(vz) / 16.0);
+	  float px = float(vx) + tileX * u_gridSize + 0.5;
+	  float py = float(vy) + tileY * u_gridSize + 0.5;
+	  vec4 s = texture(u_state, vec2(px / TEX_WIDTH, py / TEX_HEIGHT));
+	  float exc = s.r;
+	  float rec = s.g;
 
-	  for (int z = 0; z < 128; z++) {
-	    vec2 uv = voxelToUV(x, y, z);
-	    vec4 tex = texture(u_state, uv);
-	    if (tex.r > maxU) {
-	      maxU = tex.r;
-	      maxV = tex.g;
-	    }
-	  }
-
-	  // Color mapping
+	  vec3 rest = vec3(0.45, 0.05, 0.08);
 	  vec3 color;
-
-	  if (maxU < 0.05) {
-	    // Resting state — dark background
-	    color = vec3(0.45, 0.05, 0.08);
-	  } else if (maxU > 0.5) {
-	    // Fully depolarized — bright red/yellow
-	    float t = (maxU - 0.5) * 2.0;
+	  if (exc < 0.05) {
+	    color = rest;
+	  } else if (exc > 0.5) {
+	    float t = (exc - 0.5) * 2.0;
 	    color = mix(vec3(0.8, 0.1, 0.0), vec3(1.0, 0.9, 0.3), t);
 	  } else {
-	    // Partially excited — gradient from dark to red
-	    float t = maxU * 2.0;
-	    color = mix(vec3(0.1, 0.0, 0.2), vec3(0.8, 0.1, 0.0), t);
+	    float t = exc * 2.0;
+	    color = mix(rest * 0.25, vec3(0.8, 0.1, 0.0), t);
 	  }
-
-	  // Add subtle recovery glow
-	  color += vec3(0.05, 0.0, 0.1) * maxV;
+	  color += vec3(0.05, 0.0, 0.1) * rec;
 
 	  fragColor = vec4(color, 1.0);
 	}

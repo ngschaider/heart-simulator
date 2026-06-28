@@ -9,9 +9,9 @@
 	 * - Frame loop with requestAnimationFrame
 	 * - Aliev-Panfilov excitable media simulation
 	 *
-	 * The 3D voxel grid (128^3) is encoded as a 2D texture atlas:
-	 *   16 tiles wide x 8 tiles tall = 128 z-layers, each 128x128 pixels
-	 *   Total texture size: 2048 x 1024
+	 * The 3D voxel grid (256^3) is encoded as a 2D texture atlas:
+	 *   16 tiles wide x 16 tiles tall = 256 z-layers, each 256x256 pixels
+	 *   Total texture size: 4096 x 4096
 	 *
 	 * Each voxel stores (excitation_u, recovery_v, 0, 1) in RGBA32F.
 	 */
@@ -22,7 +22,7 @@
 	  FRAGMENT_SHADER_TEST,
 	  FRAGMENT_SHADER_COPY,
 	  FRAGMENT_SHADER_ALIEV_PANFILOV,
-	  FRAGMENT_SHADER_PROJECTION,
+	  FRAGMENT_SHADER_VERTEX_COLORS,
 	  FRAGMENT_SHADER_SLICE,
 	} from './shaders';
 
@@ -69,9 +69,12 @@
 	  uniforms?: Partial<SimulationUniforms>;
 	}
 
-	// Atlas layout: 16 x 8 tiles of gridResolution x gridResolution each
+	// Atlas layout: 16 x 16 tiles of gridResolution x gridResolution each (256 z-layers)
 	const ATLAS_TILES_X = 16;
-	const ATLAS_TILES_Y = 8;
+	const ATLAS_TILES_Y = 16;
+
+	// Vertex color lookup texture size: 512×512 = 262144 slots, one per mesh vertex
+	const VERTEX_LOOKUP_SIZE = 512;
 
 	export class SimulationEngine {
 	  private gl: WebGL2RenderingContext;
@@ -104,7 +107,7 @@
 	  private testProgram: WebGLProgram | null = null;
 	  private copyProgram: WebGLProgram | null = null;
 	  private alievPanfilovProgram: WebGLProgram | null = null;
-	  private projectionProgram: WebGLProgram | null = null;
+	  private vertexColorProgram: WebGLProgram | null = null;
 
 	  // Uniform locations (Aliev-Panfilov program)
 	  private uAPState: WebGLUniformLocation | null = null;
@@ -116,9 +119,13 @@
 	  private uAPGridSize: WebGLUniformLocation | null = null;
 	  private uAPMask: WebGLUniformLocation | null = null;
 
-	  // Uniform locations (projection program)
-	  private uProjState: WebGLUniformLocation | null = null;
-	  private uProjGridSize: WebGLUniformLocation | null = null;
+	  // Vertex color lookup resources
+	  private vertexPositionTexture: WebGLTexture | null = null;
+	  private vertexColorTexture: WebGLTexture | null = null;
+	  private vertexColorFramebuffer: WebGLFramebuffer | null = null;
+	  private uVCPositions: WebGLUniformLocation | null = null;
+	  private uVCState: WebGLUniformLocation | null = null;
+	  private uVCGridSize: WebGLUniformLocation | null = null;
 
 	  // Slice cross-section rendering (Slice 8)
 	  private sliceTexture: WebGLTexture | null = null;
@@ -159,8 +166,8 @@
 	  constructor(options: EngineOptions) {
 	    this.canvas = options.canvas;
 	    this.gridResolution = options.resolution ?? 128;
-	    this.atlasWidth = this.gridResolution * ATLAS_TILES_X;  // 2048
-	    this.atlasHeight = this.gridResolution * ATLAS_TILES_Y;  // 1024
+	    this.atlasWidth = this.gridResolution * ATLAS_TILES_X;
+	    this.atlasHeight = this.gridResolution * ATLAS_TILES_Y;
 	    this.onFrame = options.onFrame;
 
 	    this.uniforms = {
@@ -207,6 +214,7 @@
 	    this.createGeometry();
 	    this.createSliceResources();
 	    this.createDefaultLabelTexture();
+	    this.createVertexColorResources();
 	  }
 
 	  /**
@@ -265,6 +273,39 @@
 	      this.uSliceHalfSize = gl.getUniformLocation(this.sliceProgram, 'u_halfSize');
 			this.uSliceLabel = gl.getUniformLocation(this.sliceProgram, 'u_label');
 	    }
+	  }
+
+	  /**
+	   * Create the 512×512 vertex position + color lookup textures and framebuffer.
+	   * The position texture stores (vx, vy, vz, unused) per vertex as RGBA8.
+	   * The color texture receives one output color per vertex per lookup pass.
+	   */
+	  private createVertexColorResources(): void {
+	    const gl = this.gl;
+	    const SIZE = VERTEX_LOOKUP_SIZE;
+
+	    const makeTexture = (data: Uint8Array | null): WebGLTexture => {
+	      const tex = gl.createTexture();
+	      if (!tex) throw new Error('Failed to create vertex color texture');
+	      gl.bindTexture(gl.TEXTURE_2D, tex);
+	      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, SIZE, SIZE, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
+	      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+	      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+	      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+	      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+	      return tex;
+	    };
+
+	    this.vertexPositionTexture = makeTexture(new Uint8Array(SIZE * SIZE * 4));
+	    this.vertexColorTexture = makeTexture(null);
+
+	    this.vertexColorFramebuffer = gl.createFramebuffer();
+	    if (!this.vertexColorFramebuffer) throw new Error('Failed to create vertex color framebuffer');
+	    gl.bindFramebuffer(gl.FRAMEBUFFER, this.vertexColorFramebuffer);
+	    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.vertexColorTexture, 0);
+	    const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+	    if (status !== gl.FRAMEBUFFER_COMPLETE) throw new Error(`Vertex color framebuffer incomplete: ${status}`);
+	    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 	  }
 
 	  /**
@@ -356,13 +397,14 @@
 	      this.uAPMask = gl.getUniformLocation(this.alievPanfilovProgram, 'u_mask');
 	    }
 
-	    // Projection program (3D → 2D rendering)
-	    this.projectionProgram = this.createProgram(
-	      VERTEX_SHADER_WITH_TEXCOORD, FRAGMENT_SHADER_PROJECTION
+	    // Vertex color lookup program
+	    this.vertexColorProgram = this.createProgram(
+	      VERTEX_SHADER_WITH_TEXCOORD, FRAGMENT_SHADER_VERTEX_COLORS
 	    );
-	    if (this.projectionProgram) {
-	      this.uProjState = gl.getUniformLocation(this.projectionProgram, 'u_state');
-	      this.uProjGridSize = gl.getUniformLocation(this.projectionProgram, 'u_gridSize');
+	    if (this.vertexColorProgram) {
+	      this.uVCPositions = gl.getUniformLocation(this.vertexColorProgram, 'u_positions');
+	      this.uVCState = gl.getUniformLocation(this.vertexColorProgram, 'u_state');
+	      this.uVCGridSize = gl.getUniformLocation(this.vertexColorProgram, 'u_gridSize');
 	    }
 	  }
 
@@ -650,66 +692,36 @@
 	  }
 
 	  /**
-	   * Aliev-Panfilov simulation step.
-	   *
-	   * Pass 1: Run AP shader over entire atlas → write target
-	   * Pass 2: Project 3D state → 2D screen
-	   * Swap
+	   * Aliev-Panfilov simulation step — runs the AP shader over the full atlas and swaps.
 	   */
 	  private stepAlievPanfilov(): void {
 	    const gl = this.gl;
 	    const { read } = this.currentTextures;
 	    const writeFb = this.currentFramebuffer;
 	    const elapsed = (performance.now() - this.startTime) / 1000;
-	    const gridRes = this.gridResolution;
 
-	    // ── Pass 1: Aliev-Panfilov simulation → atlas write target ──
 	    gl.bindFramebuffer(gl.FRAMEBUFFER, writeFb);
 	    gl.viewport(0, 0, this.atlasWidth, this.atlasHeight);
 
 	    if (this.alievPanfilovProgram) {
 	      gl.useProgram(this.alievPanfilovProgram);
-
-	      // Time step — simulation runs at ~200Hz (5ms steps)
 	      gl.uniform1f(this.uAPDt, 0.005);
 	      gl.uniform1f(this.uAPCv, this.uniforms.conductionVelocity);
 	      gl.uniform1f(this.uAPRp, this.uniforms.refractoryPeriod);
 	      gl.uniform1f(this.uAPTime, elapsed);
 	      gl.uniform1f(this.uAPHr, this.uniforms.heartRate);
-	      gl.uniform1f(this.uAPGridSize, gridRes);
-
-	      // Bind previous state texture
+	      gl.uniform1f(this.uAPGridSize, this.gridResolution);
 	      gl.activeTexture(gl.TEXTURE0);
 	      gl.bindTexture(gl.TEXTURE_2D, read);
 	      gl.uniform1i(this.uAPState, 0);
-
-	      // Bind voxel mask texture
 	      gl.activeTexture(gl.TEXTURE1);
 	      gl.bindTexture(gl.TEXTURE_2D, this.maskTexture);
 	      gl.uniform1i(this.uAPMask, 1);
-
 	      gl.bindVertexArray(this.quadVao);
 	      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 	    }
 
-	    // ── Pass 2: 2D projection → screen ──
-	    const { read: newState } = this.currentTextures;
 	    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-	    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
-
-	    if (this.projectionProgram) {
-	      gl.useProgram(this.projectionProgram);
-
-	      gl.activeTexture(gl.TEXTURE0);
-	      gl.bindTexture(gl.TEXTURE_2D, newState);
-	      gl.uniform1i(this.uProjState, 0);
-	      gl.uniform1f(this.uProjGridSize, gridRes);
-
-	      gl.bindVertexArray(this.quadVao);
-	      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-	    }
-
-	    // Swap for next frame
 	    this.swap();
 	  }
 
@@ -764,15 +776,51 @@
 	  // ─── Excitation Readback ───────────────────────────────────────────
 
   /**
-   * Read the current projection frame into a pre-allocated RGBA8 buffer.
-   * The projection canvas is 128×128; buffer must be 128×128×4 = 65536 bytes.
-   * Pixel (px, py) stores the max-intensity Z-projection color at voxel column (x=px, y=py).
-   * py=0 is the bottom of the canvas (lowest Y voxel), matching gl.readPixels layout.
+   * Upload vertex voxel positions for the lookup pass.
+   * positions is a flat RGBA8 array of VERTEX_LOOKUP_SIZE×VERTEX_LOOKUP_SIZE×4 bytes.
+   * Each texel stores (vx, vy, vz, unused) for one vertex. Vertex i occupies texel i.
+   * Call once after the mesh loads; re-call only if vertex layout changes.
    */
-  readProjectionInto(buffer: Uint8Array): void {
+  setVertexPositions(positions: Uint8Array): void {
     const gl = this.gl;
+    if (!this.vertexPositionTexture) return;
+    gl.bindTexture(gl.TEXTURE_2D, this.vertexPositionTexture);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, VERTEX_LOOKUP_SIZE, VERTEX_LOOKUP_SIZE, 0, gl.RGBA, gl.UNSIGNED_BYTE, positions);
+  }
+
+  /**
+   * Run the vertex color lookup pass and read back the result.
+   * buffer must be VERTEX_LOOKUP_SIZE×VERTEX_LOOKUP_SIZE×4 bytes.
+   * After return, buffer[i*4..i*4+3] is the RGBA8 color for vertex i.
+   */
+  renderVertexColorsInto(buffer: Uint8Array): void {
+    const gl = this.gl;
+    if (!this.vertexColorProgram || !this.vertexColorFramebuffer || !this.pingPongTextures) return;
+
+    const stateTexture = this.pingPongTextures[this.currentIndex];
+    const SIZE = VERTEX_LOOKUP_SIZE;
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.vertexColorFramebuffer);
+    gl.viewport(0, 0, SIZE, SIZE);
+    gl.useProgram(this.vertexColorProgram);
+
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.vertexPositionTexture);
+    gl.uniform1i(this.uVCPositions, 0);
+
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, stateTexture);
+    gl.uniform1i(this.uVCState, 1);
+
+    gl.uniform1f(this.uVCGridSize, this.gridResolution);
+
+    gl.bindVertexArray(this.quadVao);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+    gl.readPixels(0, 0, SIZE, SIZE, gl.RGBA, gl.UNSIGNED_BYTE, buffer);
+
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.readPixels(0, 0, this.canvas.width, this.canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, buffer);
+    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
   }
 
   // ─── Slice Cross-Section ──────────────────────────────────────────
@@ -816,8 +864,9 @@
     gl.uniform3f(this.uSlicePlaneNormal, planeNormal[0], planeNormal[1], planeNormal[2]);
     gl.uniform3f(this.uSliceBboxMin, bboxMin[0], bboxMin[1], bboxMin[2]);
     gl.uniform3f(this.uSliceBboxRange, bboxRange[0], bboxRange[1], bboxRange[2]);
-    gl.uniform1f(this.uSlicePadding, 8.0);
-    gl.uniform1f(this.uSliceActiveSize, this.gridResolution - 16.0);
+    const padding = this.gridResolution / 16;
+    gl.uniform1f(this.uSlicePadding, padding);
+    gl.uniform1f(this.uSliceActiveSize, this.gridResolution - 2 * padding);
     gl.uniform1f(this.uSliceGridSize, this.gridResolution);
     gl.uniform1f(this.uSliceHalfSize, halfSize);
 
@@ -887,9 +936,9 @@
 	      this.alievPanfilovProgram = null;
 	    }
 
-	    if (this.projectionProgram) {
-	      gl.deleteProgram(this.projectionProgram);
-	      this.projectionProgram = null;
+	    if (this.vertexColorProgram) {
+	      gl.deleteProgram(this.vertexColorProgram);
+	      this.vertexColorProgram = null;
 	    }
 
 	    if (this.quadVao) {
@@ -908,6 +957,19 @@
 	    if (this.sliceProgram) {
 	      gl.deleteProgram(this.sliceProgram);
 	      this.sliceProgram = null;
+	    }
+
+	    if (this.vertexPositionTexture) {
+	      gl.deleteTexture(this.vertexPositionTexture);
+	      this.vertexPositionTexture = null;
+	    }
+	    if (this.vertexColorTexture) {
+	      gl.deleteTexture(this.vertexColorTexture);
+	      this.vertexColorTexture = null;
+	    }
+	    if (this.vertexColorFramebuffer) {
+	      gl.deleteFramebuffer(this.vertexColorFramebuffer);
+	      this.vertexColorFramebuffer = null;
 	    }
 	  }
 	}

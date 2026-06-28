@@ -18,15 +18,15 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const GLB_PATH = join(__dirname, '..', 'public', 'VH_M_Heart.glb');
 const OUTPUT_PATH = join(__dirname, '..', 'public', 'heart-volume.bin');
 
-const GRID_SIZE = 128;
-const PADDING = 8;
+const GRID_SIZE = 256;
+const PADDING = 16;
 const ACTIVE_SIZE = GRID_SIZE - 2 * PADDING;
 
 // Erosion depths per chamber (tunable constants, not magic numbers)
-const EROSION_DEPTH_LV = 10; // LV wall is the thickest — deepest cavity
-const EROSION_DEPTH_RV = 8;  // RV has thinner walls
-const EROSION_DEPTH_LA = 5;  // Atria have thin walls
-const EROSION_DEPTH_RA = 5;
+const EROSION_DEPTH_LV = 20; // LV wall is the thickest — deepest cavity
+const EROSION_DEPTH_RV = 16; // RV has thinner walls
+const EROSION_DEPTH_LA = 10; // Atria have thin walls
+const EROSION_DEPTH_RA = 10;
 
 // Label scheme (odd = wall/active tissue, even non-zero = cavity, 0 = outside)
 const LABEL_LV_WALL    = 1;

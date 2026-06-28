@@ -14,6 +14,7 @@ import type { ThreeEvent } from '@react-three/fiber';
 import { OrbitControls, useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 import { SimulationEngine } from '../../simulation/engine';
+import { meshCutModeToClippingPlane } from '../../simulation/mesh-cut';
 import { useSimulatorStore } from '../../store';
 
 type BboxInfo = { min: THREE.Vector3; range: THREE.Vector3 };
@@ -29,53 +30,21 @@ function isStaticMesh(obj: THREE.Object3D): boolean {
   return false;
 }
 
-const GRID_SIZE = 128;
-const PADDING = 8;
-const ACTIVE_SIZE = GRID_SIZE - 2 * PADDING; // 112
+const GRID_SIZE = 256;
+const PADDING = 16;
+const ACTIVE_SIZE = GRID_SIZE - 2 * PADDING; // 224
 const SLICE_SIZE = 512;
 
-// Conduction structure positions as normalised fractions of the active voxel region
-// [PADDING, GRID_SIZE-PADDING] = [8, 120], so frac 0 = voxel 8, frac 1 = voxel 120.
-// Derived from VH model bounding box (metres): x[-0.04,0.08], y[0.42,0.53], z[-0.02,0.09].
-// Axis convention: +x = patient's left, +y = superior, +z = anterior.
-// World coord = bbox.min + frac * bbox.range.
-const CONDUCTION_STRUCTURES = [
-  {
-    id: 'sa-node',
-    // Superior right atrium near SVC junction — verified in heart-volume.bin (label 7 at voxel 33,114,49).
-    // frac [0.223, 0.946, 0.366] = (voxel − 8) / 112 for PADDING=8, ACTIVE_SIZE=112.
-    frac: [0.223, 0.946, 0.366] as [number, number, number],
-    color: '#ffdd00', emissive: '#ffaa00', size: 0.028, label: 'SA',
-  },
-  {
-    id: 'av-node',
-    // Inferior interatrial septum near tricuspid annulus: near midline (x≈−0.005 m), low atrial (y≈0.455 m).
-    // frac_x=(−0.005+0.04)/0.12=0.29  frac_y=(0.455−0.42)/0.11=0.32  frac_z=0.45
-    frac: [0.29, 0.32, 0.45] as [number, number, number],
-    color: '#ff8800', emissive: '#ff4400', size: 0.024, label: 'AV',
-  },
-  {
-    id: 'left-bundle',
-    // Left (LV) face of IVS, mid-ventricular height: patient's left (x≈+0.015 m), y≈0.460 m.
-    // frac_x=(0.015+0.04)/0.12=0.46  frac_y=(0.460−0.42)/0.11=0.36  frac_z=(0.040+0.02)/0.11=0.55
-    frac: [0.46, 0.36, 0.55] as [number, number, number],
-    color: '#00ccff', emissive: '#0088ff', size: 0.020, label: 'LBB',
-  },
-  {
-    id: 'right-bundle',
-    // Right (RV) face of IVS, mid-ventricular height: patient's right (x≈−0.010 m), y≈0.460 m.
-    // frac_x=(−0.010+0.04)/0.12=0.25  frac_y=0.36  frac_z=0.55
-    frac: [0.25, 0.36, 0.55] as [number, number, number],
-    color: '#00ffcc', emissive: '#00bbaa', size: 0.020, label: 'RBB',
-  },
-] as const;
+
+const VERTEX_LOOKUP_SIZE = 512; // must match engine constant
 
 /**
  * Heart mesh with live excitation coloring.
  *
- * Each frame (every 4 R3F frames ≈ 15 fps) reads the 128×128 max-intensity
- * Z-projection from the simulation canvas (65 KB, RGBA8) and maps each mesh
- * vertex's (x, y) voxel column to the projection pixel color.
+ * Each frame (every 4 R3F frames ≈ 15 fps) runs a GPU lookup pass in the engine:
+ * each mesh vertex's (vx, vy, vz) voxel position is sampled from the simulation
+ * atlas and the resulting color is read back and applied to the vertex color attribute.
+ * This gives true 3D surface coloring rather than a Z-projection.
  */
 function HeartMesh({
   engineRef,
@@ -86,14 +55,26 @@ function HeartMesh({
 }) {
   const { scene } = useGLTF('/VH_M_Heart.glb');
 
-  // Pre-allocated readback buffer — 128×128×4 bytes, reused every frame
-  const projBuffer = useRef(new Uint8Array(GRID_SIZE * GRID_SIZE * 4));
+  // Pre-allocated readback buffer — one RGBA8 color per vertex slot
+  const vertexColorBuffer = useRef(new Uint8Array(VERTEX_LOOKUP_SIZE * VERTEX_LOOKUP_SIZE * 4));
 
-  // Per-mesh: flat [vx,vy] coords and color attribute reference
-  const meshDataRef = useRef<Array<{ coords: Uint8Array; colorAttr: THREE.BufferAttribute }>>([]);
+  // Per-mesh: color attribute + vertex count + offset into the flat lookup buffer
+  const meshDataRef = useRef<Array<{ colorAttr: THREE.BufferAttribute; vertexCount: number; offset: number }>>([]);
+  // Flat vertex position buffer uploaded to engine once after mesh loads
+  const allPositionsRef = useRef<Uint8Array | null>(null);
+  const positionsUploadedRef = useRef(false);
   const readFrameRef = useRef(0);
 
-  // Prepare geometry: combined bbox, per-vertex voxel XY coords, vertex color attributes
+  // Clipping plane — wired to store so the heart mesh is cut in real time
+  const meshCutMode = useSimulatorStore((s) => s.meshCutMode);
+  const slicingPlane = useSimulatorStore((s) => s.slicingPlane);
+  const meshCutModeRef = useRef(meshCutMode);
+  const slicingPlaneRef = useRef(slicingPlane);
+  useEffect(() => { meshCutModeRef.current = meshCutMode; }, [meshCutMode]);
+  useEffect(() => { slicingPlaneRef.current = slicingPlane; }, [slicingPlane]);
+  const clippingPlaneRef = useRef(new THREE.Plane());
+  const materialsRef = useRef<THREE.MeshStandardMaterial[]>([]);
+
   React.useMemo(() => {
     const allMeshes: THREE.Mesh[] = [];
     scene.traverse((child) => {
@@ -101,7 +82,6 @@ function HeartMesh({
     });
     if (allMeshes.length === 0) return;
 
-    // Combined bounding box across all sub-meshes (matches heart-volume.bin coordinate space)
     const combinedBox = new THREE.Box3();
     for (const mesh of allMeshes) {
       mesh.geometry.computeBoundingBox();
@@ -109,13 +89,18 @@ function HeartMesh({
     }
     const rangeX = combinedBox.max.x - combinedBox.min.x || 1;
     const rangeY = combinedBox.max.y - combinedBox.min.y || 1;
+    const rangeZ = combinedBox.max.z - combinedBox.min.z || 1;
 
     bboxRef.current = {
       min: combinedBox.min.clone(),
-      range: new THREE.Vector3(rangeX, rangeY, combinedBox.max.z - combinedBox.min.z),
+      range: new THREE.Vector3(rangeX, rangeY, rangeZ),
     };
 
-    const meshDataArray: Array<{ coords: Uint8Array; colorAttr: THREE.BufferAttribute }> = [];
+    // Flat RGBA8 position texture: (vx, vy, vz, 0) per vertex slot
+    const allPositions = new Uint8Array(VERTEX_LOOKUP_SIZE * VERTEX_LOOKUP_SIZE * 4);
+    const meshDataArray: Array<{ colorAttr: THREE.BufferAttribute; vertexCount: number; offset: number }> = [];
+    const allMaterials: THREE.MeshStandardMaterial[] = [];
+    let globalOffset = 0;
 
     for (const mesh of allMeshes) {
       const geo = mesh.geometry;
@@ -124,56 +109,71 @@ function HeartMesh({
 
       const colors = new Float32Array(count * 3);
       for (let i = 0; i < count; i++) {
-        colors[i * 3] = 0.45;
-        colors[i * 3 + 1] = 0.05;
-        colors[i * 3 + 2] = 0.08;
+        colors[i * 3] = 0.45; colors[i * 3 + 1] = 0.05; colors[i * 3 + 2] = 0.08;
       }
       const colorAttr = new THREE.BufferAttribute(colors, 3);
       geo.setAttribute('color', colorAttr);
-
       mesh.material = new THREE.MeshStandardMaterial({
-        vertexColors: true,
-        roughness: 0.65,
-        metalness: 0.05,
-        side: THREE.FrontSide,
+        vertexColors: true, roughness: 0.65, metalness: 0.05, side: THREE.FrontSide,
       });
+      allMaterials.push(mesh.material as THREE.MeshStandardMaterial);
 
-      // Valves and papillary muscles keep static resting-state color — not updated per-frame
       if (isStaticMesh(mesh)) continue;
 
-      const coords = new Uint8Array(count * 2);
+      const offset = globalOffset;
       for (let i = 0; i < count; i++) {
-        const vx = Math.round(PADDING + ((pos.getX(i) - combinedBox.min.x) / rangeX) * ACTIVE_SIZE);
-        const vy = Math.round(PADDING + ((pos.getY(i) - combinedBox.min.y) / rangeY) * ACTIVE_SIZE);
-        coords[i * 2] = Math.max(0, Math.min(GRID_SIZE - 1, vx));
-        coords[i * 2 + 1] = Math.max(0, Math.min(GRID_SIZE - 1, vy));
+        const vx = Math.max(0, Math.min(255, Math.round(PADDING + ((pos.getX(i) - combinedBox.min.x) / rangeX) * ACTIVE_SIZE)));
+        const vy = Math.max(0, Math.min(255, Math.round(PADDING + ((pos.getY(i) - combinedBox.min.y) / rangeY) * ACTIVE_SIZE)));
+        const vz = Math.max(0, Math.min(255, Math.round(PADDING + ((pos.getZ(i) - combinedBox.min.z) / rangeZ) * ACTIVE_SIZE)));
+        const slot = (globalOffset + i) * 4;
+        allPositions[slot] = vx; allPositions[slot + 1] = vy; allPositions[slot + 2] = vz;
       }
-      meshDataArray.push({ coords, colorAttr });
+      meshDataArray.push({ colorAttr, vertexCount: count, offset });
+      globalOffset += count;
     }
 
+    allPositionsRef.current = allPositions;
+    positionsUploadedRef.current = false;
     meshDataRef.current = meshDataArray;
+    materialsRef.current = allMaterials;
   }, [scene]);
 
-  // Every 4 R3F frames: read projection, update vertex colors on all sub-meshes
+  // Every 4 R3F frames: run GPU vertex color lookup, apply results to vertex attributes
   useFrame(() => {
+    // Clipping plane — every frame so drags feel immediate
+    const sp = slicingPlaneRef.current;
+    const mats = materialsRef.current;
+    if (mats.length > 0) {
+      const derived = meshCutModeToClippingPlane(sp.point, sp.normal, meshCutModeRef.current);
+      if (derived !== null) clippingPlaneRef.current.copy(derived);
+      for (const mat of mats) {
+        const hasClip = mat.clippingPlanes !== null && mat.clippingPlanes.length > 0;
+        if (derived !== null && !hasClip) mat.clippingPlanes = [clippingPlaneRef.current];
+        else if (derived === null && hasClip) mat.clippingPlanes = [];
+      }
+    }
+
     readFrameRef.current++;
     if (readFrameRef.current % 4 !== 0) return;
 
     const eng = engineRef.current;
     const meshData = meshDataRef.current;
     if (!eng || meshData.length === 0) return;
-    // preserveDrawingBuffer is false — canvas is discarded after compositing when
-    // the engine is paused, so skip the readback to keep the last valid colors.
     if (!eng.isRunning) return;
 
-    eng.readProjectionInto(projBuffer.current);
-    const proj = projBuffer.current;
+    // Upload vertex positions once after both engine and mesh are ready
+    if (!positionsUploadedRef.current && allPositionsRef.current) {
+      eng.setVertexPositions(allPositionsRef.current);
+      positionsUploadedRef.current = true;
+    }
 
-    for (const { coords, colorAttr } of meshData) {
-      const n = coords.length / 2;
-      for (let i = 0; i < n; i++) {
-        const idx = (coords[i * 2 + 1] * GRID_SIZE + coords[i * 2]) * 4;
-        colorAttr.setXYZ(i, proj[idx] / 255, proj[idx + 1] / 255, proj[idx + 2] / 255);
+    eng.renderVertexColorsInto(vertexColorBuffer.current);
+    const buf = vertexColorBuffer.current;
+
+    for (const { colorAttr, vertexCount, offset } of meshData) {
+      for (let i = 0; i < vertexCount; i++) {
+        const idx = (offset + i) * 4;
+        colorAttr.setXYZ(i, buf[idx] / 255, buf[idx + 1] / 255, buf[idx + 2] / 255);
       }
       colorAttr.needsUpdate = true;
     }
@@ -508,39 +508,6 @@ function SlicingPlane({
   );
 }
 
-/**
- * Renders small colored sphere markers for SA node, AV node, and bundle branches.
- * Positions are computed from voxel coords using the same bbox as HeartMesh.
- */
-function ConductionStructures({ bboxRef }: { bboxRef: React.RefObject<BboxInfo | null> }) {
-  const meshRefs = useRef<(THREE.Mesh | null)[]>(new Array(CONDUCTION_STRUCTURES.length).fill(null));
-
-  useFrame(() => {
-    const bbox = bboxRef.current;
-    if (!bbox) return;
-    CONDUCTION_STRUCTURES.forEach(({ frac }, i) => {
-      const mesh = meshRefs.current[i];
-      if (!mesh) return;
-      mesh.position.set(
-        bbox.min.x + frac[0] * bbox.range.x,
-        bbox.min.y + frac[1] * bbox.range.y,
-        bbox.min.z + frac[2] * bbox.range.z,
-      );
-      mesh.visible = true;
-    });
-  });
-
-  return (
-    <>
-      {CONDUCTION_STRUCTURES.map(({ id, color, emissive, size }, i) => (
-        <mesh key={id} ref={(el) => { meshRefs.current[i] = el; }} visible={false}>
-          <sphereGeometry args={[size, 12, 8]} />
-          <meshStandardMaterial color={color} emissive={emissive} emissiveIntensity={0.7} roughness={0.3} metalness={0.1} />
-        </mesh>
-      ))}
-    </>
-  );
-}
 
 /**
  * Centers the OrbitControls target and camera on the mesh bounding box once on load.
@@ -597,10 +564,10 @@ export const HeartView: React.FC<{ sliceCanvasRef?: React.RefObject<HTMLCanvasEl
     const canvas = simCanvasRef.current;
     if (!canvas) return;
 
-    canvas.width = 128;
-    canvas.height = 128;
+    canvas.width = 256;
+    canvas.height = 256;
 
-    const eng = new SimulationEngine({ canvas });
+    const eng = new SimulationEngine({ canvas, resolution: GRID_SIZE });
     engineRef.current = eng;
     eng.start();
 
@@ -636,41 +603,14 @@ export const HeartView: React.FC<{ sliceCanvasRef?: React.RefObject<HTMLCanvasEl
 
   return (
     <div style={{ flex: 1, background: '#0a0a1a', position: 'relative' }}>
-      {/* Simulation projection overlay — max-intensity Z-projection debug view */}
-      <canvas
-        ref={simCanvasRef}
-        style={{
-          position: 'absolute',
-          bottom: 8,
-          right: 8,
-          width: 200,
-          height: 200,
-          zIndex: 10,
-          border: '1px solid #2a2a4a',
-          imageRendering: 'pixelated',
-          opacity: 0.92,
-        }}
-      />
-      <div
-        style={{
-          position: 'absolute',
-          bottom: 212,
-          right: 8,
-          fontSize: '0.6rem',
-          color: '#444',
-          fontFamily: 'monospace',
-          pointerEvents: 'none',
-          userSelect: 'none',
-          zIndex: 10,
-        }}
-      >
-        simulation projection
-      </div>
+      {/* Hidden WebGL canvas — engine render target, not displayed */}
+      <canvas ref={simCanvasRef} style={{ display: 'none' }} />
 
       <Canvas
         camera={{ position: [0, 0, 2.2], fov: 50, near: 0.01, far: 100 }}
         gl={{ antialias: true }}
         style={{ width: '100%', height: '100%' }}
+        onCreated={({ gl }) => { gl.localClippingEnabled = true; }}
       >
         <directionalLight position={[4, 8, 6]} intensity={2.2} color="#fff8f0" />
         <directionalLight position={[-3, -4, -5]} intensity={0.7} color="#aabbee" />
@@ -679,7 +619,6 @@ export const HeartView: React.FC<{ sliceCanvasRef?: React.RefObject<HTMLCanvasEl
 
         <Suspense fallback={null}>
           <HeartMesh engineRef={engineRef} bboxRef={bboxRef} />
-          <ConductionStructures bboxRef={bboxRef} />
           <SlicingPlane engineRef={engineRef} bboxRef={bboxRef} sliceCanvasRef={sliceCanvasRef} orbitRef={orbitRef} />
         </Suspense>
 
