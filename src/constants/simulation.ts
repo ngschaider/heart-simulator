@@ -42,8 +42,6 @@ export const LEAD_MODES: ReadonlyArray<LeadModeConfig> = [
   },
 ] as const;
 
-export const GRID_RESOLUTION = 128;
-
 export const DEFAULT_SIMULATION_PARAMS: SimulationParams = {
   conductionVelocity: 700,
   refractoryPeriod: 250,
@@ -72,21 +70,21 @@ export const ALL_LEADS: Lead[] = [
   'V1', 'V2', 'V3', 'V4', 'V5', 'V6',
 ];
 
-// Predefined conduction block regions in voxel space (0-127).
-// Positions derived from VH model fractions (PADDING=8, ACTIVE_SIZE=112):
-//   voxel = 8 + frac * 112
-// SA node  frac [0.223, 0.946, 0.366] → voxel (33, 114, 49) — shader-driven, verified in heart-volume.bin.
-// AV node  frac [0.29, 0.32, 0.45] → voxel (40,  44, 58)
-// LBB      frac [0.46, 0.36, 0.55] → voxel (60,  48, 70)
-// RBB      frac [0.25, 0.36, 0.55] → voxel (36,  48, 70)
+// Predefined conduction block regions in voxel space (0-255).
+// Positions derived from VH model fractions (PADDING=16, ACTIVE_SIZE=224):
+//   voxel = 16 + frac * 224
+// SA node  frac [0.223, 0.946, 0.366] → voxel (66, 228, 98) — shader-driven, verified in heart-volume.bin.
+// AV node  frac [0.29, 0.32, 0.45]   → voxel (81,  88, 117)
+// LBB      frac [0.46, 0.36, 0.55]   → voxel (119, 97, 139)
+// RBB      frac [0.25, 0.36, 0.55]   → voxel (72,  97, 139)
 export const PREDEFINED_BLOCK_REGIONS: ReadonlyArray<BlockRegion> = [
-  { id: 'av-node',      position: [40, 44, 58], radius: 6, conductivity: 0 },
-  { id: 'left-bundle',  position: [60, 48, 70], radius: 5, conductivity: 0 },
-  { id: 'right-bundle', position: [36, 48, 70], radius: 5, conductivity: 0 },
+  { id: 'av-node',      position: [81,  88, 117], radius: 12, conductivity: 0 },
+  { id: 'left-bundle',  position: [119, 97, 139], radius: 10, conductivity: 0 },
+  { id: 'right-bundle', position: [72,  97, 139], radius: 10, conductivity: 0 },
 ] as const;
 
-const AV_NODE_BLOCK: BlockRegion = { id: 'av-node', position: [40, 44, 58], radius: 6, conductivity: 0 };
-const LEFT_BUNDLE_BLOCK: BlockRegion = { id: 'left-bundle', position: [60, 48, 70], radius: 5, conductivity: 0 };
+const AV_NODE_BLOCK: BlockRegion = { id: 'av-node', position: [81, 88, 117], radius: 12, conductivity: 0 };
+const LEFT_BUNDLE_BLOCK: BlockRegion = { id: 'left-bundle', position: [119, 97, 139], radius: 10, conductivity: 0 };
 
 export const PRESETS: ReadonlyArray<Preset> = [
   {
@@ -127,7 +125,7 @@ export const PRESETS: ReadonlyArray<Preset> = [
       conductionVelocity: 700,
       heartRate: 60,
       refractoryPeriod: 300,
-      blockRegions: [{ ...AV_NODE_BLOCK, radius: 4 }],
+      blockRegions: [{ ...AV_NODE_BLOCK, radius: 8 }],
       ectopicSites: [],
     },
   },

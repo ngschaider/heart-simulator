@@ -18,6 +18,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const GLB_PATH = join(__dirname, '..', 'public', 'VH_M_Heart.glb');
 const OUTPUT_PATH = join(__dirname, '..', 'public', 'heart-volume.bin');
 
+// Grid dimensions — keep in sync with src/constants/grid.ts (Node.js can't import TS directly)
 const GRID_SIZE = 256;
 const PADDING = 16;
 const ACTIVE_SIZE = GRID_SIZE - 2 * PADDING;

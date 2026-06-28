@@ -25,6 +25,7 @@
 	  FRAGMENT_SHADER_VERTEX_COLORS,
 	  FRAGMENT_SHADER_SLICE,
 	} from './shaders';
+	import { ATLAS_TILES, GRID_RESOLUTION } from '../constants/grid';
 
 	/**
 	 * Derives a binary simulation mask from a per-voxel label array.
@@ -61,7 +62,7 @@
 	export interface EngineOptions {
 	  /** Canvas element to render to. */
 	  canvas: HTMLCanvasElement;
-	  /** Grid resolution (width = height = depth). Default 128. */
+	  /** Grid resolution (width = height = depth). Defaults to GRID_RESOLUTION (256). */
 	  resolution?: number;
 	  /** Called each frame with the frame number. Optional. */
 	  onFrame?: (frame: number) => void;
@@ -69,9 +70,7 @@
 	  uniforms?: Partial<SimulationUniforms>;
 	}
 
-	// Atlas layout: 16 x 16 tiles of gridResolution x gridResolution each (256 z-layers)
-	const ATLAS_TILES_X = 16;
-	const ATLAS_TILES_Y = 16;
+	// Atlas layout: ATLAS_TILES × ATLAS_TILES tiles of gridResolution × gridResolution each
 
 	// Vertex color lookup texture size: 512×512 = 262144 slots, one per mesh vertex
 	const VERTEX_LOOKUP_SIZE = 512;
@@ -165,9 +164,9 @@
 
 	  constructor(options: EngineOptions) {
 	    this.canvas = options.canvas;
-	    this.gridResolution = options.resolution ?? 128;
-	    this.atlasWidth = this.gridResolution * ATLAS_TILES_X;
-	    this.atlasHeight = this.gridResolution * ATLAS_TILES_Y;
+	    this.gridResolution = options.resolution ?? GRID_RESOLUTION;
+	    this.atlasWidth = this.gridResolution * ATLAS_TILES;
+	    this.atlasHeight = this.gridResolution * ATLAS_TILES;
 	    this.onFrame = options.onFrame;
 
 	    this.uniforms = {
@@ -567,8 +566,8 @@
 	    const h = this.atlasHeight;
 	    const atlasData = new Uint8Array(w * h);
 	    for (let z = 0; z < g; z++) {
-	      const tileX = z % ATLAS_TILES_X;
-	      const tileY = (z / ATLAS_TILES_X) | 0;
+	      const tileX = z % ATLAS_TILES;
+	      const tileY = (z / ATLAS_TILES) | 0;
 	      for (let y = 0; y < g; y++) {
 	        for (let x = 0; x < g; x++) {
 	          const pixX = x + tileX * g;
@@ -614,8 +613,8 @@
 
 	    const atlasData = new Uint8Array(w * h);
 	    for (let z = 0; z < g; z++) {
-	      const tileX = z % ATLAS_TILES_X;
-	      const tileY = (z / ATLAS_TILES_X) | 0;
+	      const tileX = z % ATLAS_TILES;
+	      const tileY = (z / ATLAS_TILES) | 0;
 	      for (let y = 0; y < g; y++) {
 	        for (let x = 0; x < g; x++) {
 	          const pixX = x + tileX * g;

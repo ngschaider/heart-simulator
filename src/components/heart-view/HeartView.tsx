@@ -16,6 +16,7 @@ import * as THREE from 'three';
 import { SimulationEngine } from '../../simulation/engine';
 import { meshCutModeToClippingPlane } from '../../simulation/mesh-cut';
 import { useSimulatorStore } from '../../store';
+import { GRID_RESOLUTION, PADDING, ACTIVE_SIZE } from '../../constants/grid';
 
 type BboxInfo = { min: THREE.Vector3; range: THREE.Vector3 };
 
@@ -30,9 +31,6 @@ function isStaticMesh(obj: THREE.Object3D): boolean {
   return false;
 }
 
-const GRID_SIZE = 256;
-const PADDING = 16;
-const ACTIVE_SIZE = GRID_SIZE - 2 * PADDING; // 224
 const SLICE_SIZE = 512;
 
 
@@ -564,10 +562,10 @@ export const HeartView: React.FC<{ sliceCanvasRef?: React.RefObject<HTMLCanvasEl
     const canvas = simCanvasRef.current;
     if (!canvas) return;
 
-    canvas.width = 256;
-    canvas.height = 256;
+    canvas.width = GRID_RESOLUTION;
+    canvas.height = GRID_RESOLUTION;
 
-    const eng = new SimulationEngine({ canvas, resolution: GRID_SIZE });
+    const eng = new SimulationEngine({ canvas, resolution: GRID_RESOLUTION });
     engineRef.current = eng;
     eng.start();
 

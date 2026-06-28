@@ -2,6 +2,8 @@
 	// Slice 2: Full-screen quad vertex shader + animated test fragment shader.
 	// Slice 3: Aliev-Panfilov excitable media model on 3D voxel grid.
 
+	import { ATLAS_SIZE, ATLAS_TILES, GRID_RESOLUTION } from '../constants/grid';
+
 	/**
 	 * Full-screen quad vertex shader.
 	 * Passes through positions for a screen-covering triangle strip.
@@ -107,73 +109,25 @@
 	 * in standard fragment shaders), so we iterate over all z layers by
 	 * rendering multiple passes or encode the 3D volume across a 2D texture atlas.
 	 *
-	 * For 128^3 voxels we use a 2D texture of size (128*128) x 128 = 16384 x 128,
-	 * where each column is a z-layer and each group of 128 columns is a row of xy slices.
-	 * Actually, simpler: use a 2D texture of 128 x 128 where each "pixel" stores
-	 * one z-column compactly. But that's 128 z-layers per pixel which doesn't fit in RGBA.
+	 * The 3D voxel grid (256^3) is encoded as a 2D texture atlas:
+	 *   16 tiles wide × 16 tiles tall = 256 z-layers, each 256×256 pixels
+	 *   Total texture size: 4096 × 4096
 	 *
-	 * Instead, we use a 2D texture atlas: 128 columns (x) x 16384 rows (y*128+z).
-	 * That's too large. Better approach: 1024 x 1024 texture, each 4x4 block = one z-layer.
-	 *
-	 * Simplest approach for Slice 3: render each z-slice as a separate pass,
-	 * using gl_Layer in a geometry shader — but WebGL2 doesn't have geometry shaders.
-	 *
-	 * Final approach: Use a 2D texture of size (128 * 16) x (128 * 8) = 2048 x 1024.
-	 * Each 128x128 tile is one z-layer. We render one tile per draw call, setting
-	 * u_zLayer to select which z-slice to compute. The fragment shader reads the
-	 * entire 2D atlas and computes the 3D neighborhood.
-	 *
-	 * Actually, the simplest viable approach: store the 3D grid in a 2D texture
-	 * of size 128 x (128 * 128) = 128 x 16384 — but that exceeds most GPU max texture sizes.
-	 *
-	 * PRAGMATIC APPROACH: Use a 2D texture of 1024 x 1024 where each 8x8 block of pixels
-	 * represents one xy-slice, and we have 16 such blocks per row (16*8=128 columns).
-	 * With 128 rows of blocks (128*8=1024 rows), we get 128 z-layers.
-	 * Each pixel stores one voxel. So the texture is 1024 x 1024 = 1M pixels = 128^3 voxels.
-	 *
-	 * Mapping: voxel(x, y, z) → pixel(x + (z % 16) * 128, y + floor(z / 16) * 128)
-	 * Wait, that's 1024 x 1024 which is fine.
-	 *
-	 * Simpler: just use a flat 2D texture of 1024 x 1024.
-	 * voxel(x, y, z) → texel(x + (z % 16) * 128, y + floor(z / 16) * 128)
-	 * where z_layer = z, tile_x = z % 16, tile_y = floor(z / 16)
-	 * pixel_x = x + tile_x * 128
-	 * pixel_y = y + tile_y * 128
-	 *
-	 * This gives us a 1024 x 1024 texture holding all 128^3 = 2,097,152 voxels.
+	 * voxel(x, y, z) → texel(x + (z % 16)*256, y + floor(z/16)*256)
 	 */
 
 	/**
 	 * Aliev-Panfilov simulation step shader.
 	 *
 	 * Uniforms:
-	 *   u_state: 3D simulation state texture (2D atlas encoding)
-	 *   u_dt: simulation time step
-	 *   u_cv: conduction velocity (controls diffusion rate)
-	 *   u_rp: refractory period (controls recovery rate)
-	 *   u_time: current time in seconds
-	 *   u_hr: heart rate in BPM (for SA node stimulation)
-	 *   u_gridSize: grid resolution (128)
-	 *
-	 * The shader computes one z-layer per invocation. We render to a tile
-	 * in the output atlas corresponding to the current z-layer.
-	 *
-	 * For Slice 3, we simplify: the entire simulation runs in a single draw call
-	 * per z-layer, iterating over all 128 layers. Each layer is a 128x128 region.
-	 *
-	 * We use a 2D texture atlas layout:
-	 *   - 16 tiles wide (16 * 128 = 2048)
-	 *   - 8 tiles tall (8 * 128 = 1024)
-	 *   - Total: 16 * 8 = 128 z-layers
-	 *   - Texture size: 2048 x 1024
-	 *
-	 * Voxel(x, y, z):
-	 *   tileX = z % 16;
-	 *   tileY = z / 16;
-	 *   pixX = x + tileX * 128;
-	 *   pixY = y + tileY * 128;
-	 *   u = pixX / 2048.0;
-	 *   v = pixY / 1024.0;
+	 *   u_state     — simulation state atlas (RGBA32F, ATLAS_SIZE × ATLAS_SIZE)
+	 *   u_mask      — tissue mask (R8, same layout)
+	 *   u_dt        — simulation time step
+	 *   u_cv        — conduction velocity (controls diffusion rate)
+	 *   u_rp        — refractory period (controls recovery rate)
+	 *   u_time      — current time in seconds
+	 *   u_hr        — heart rate in BPM (for SA node stimulation)
+	 *   u_gridSize  — grid resolution (GRID_RESOLUTION)
 	 */
 	export const FRAGMENT_SHADER_ALIEV_PANFILOV = `#version 300 es
 	precision highp float;
@@ -190,16 +144,16 @@
 	in vec2 v_texcoord;
 	out vec4 fragColor;
 
-	// Atlas layout constants
-	const float TILES_X = 16.0;
-	const float TILES_Y = 16.0;
-	const float TEX_WIDTH = 4096.0;
-	const float TEX_HEIGHT = 4096.0;
+	// Atlas layout constants — derived from src/constants/grid.ts at build time
+	const float TILES_X = ${ATLAS_TILES}.0;
+	const float TILES_Y = ${ATLAS_TILES}.0;
+	const float TEX_WIDTH = ${ATLAS_SIZE}.0;
+	const float TEX_HEIGHT = ${ATLAS_SIZE}.0;
 
 	// Convert 3D voxel coordinates to 2D texture coordinates
 	vec2 voxelToUV(int x, int y, int z) {
-	  float tileX = float(z % 16);
-	  float tileY = float(z / 16);
+	  float tileX = float(z % ${ATLAS_TILES});
+	  float tileY = float(z / ${ATLAS_TILES});
 	  float pixX = float(x) + tileX * u_gridSize + 0.5;
 	  float pixY = float(y) + tileY * u_gridSize + 0.5;
 	  return vec2(pixX / TEX_WIDTH, pixY / TEX_HEIGHT);
@@ -224,7 +178,7 @@
 	  // Which tile are we in?
 	  int tileX = int(gl_FragCoord.x - 0.5) / int(gridSize);
 	  int tileY = int(gl_FragCoord.y - 0.5) / int(gridSize);
-	  int z = tileX + tileY * 16;
+	  int z = tileX + tileY * ${ATLAS_TILES};
 
 	  // Position within the tile
 	  int x = int(gl_FragCoord.x - 0.5) - tileX * int(gridSize);
@@ -298,7 +252,7 @@
 	  int saX = int(round(_pad + 0.223 * _act));
 	  int saY = int(round(_pad + 0.946 * _act));
 	  int saZ = int(round(_pad + 0.366 * _act));
-	  float saRadius = u_gridSize / 128.0 * 3.0;
+	  float saRadius = u_gridSize / ${GRID_RESOLUTION}.0 * 6.0; // 6 voxels at nominal resolution
 	  float distToSA = distance(vec3(float(x), float(y), float(z)),
 	                             vec3(float(saX), float(saY), float(saZ)));
 
@@ -352,8 +306,8 @@
 	in vec2 v_texcoord;
 	out vec4 fragColor;
 
-	const float TEX_WIDTH = 4096.0;
-	const float TEX_HEIGHT = 4096.0;
+	const float TEX_WIDTH = ${ATLAS_SIZE}.0;
+	const float TEX_HEIGHT = ${ATLAS_SIZE}.0;
 
 	const vec3 LV_TINT  = vec3(0.55, 0.02, 0.06);
 	const vec3 RV_TINT  = vec3(0.50, 0.15, 0.05);
@@ -368,10 +322,10 @@
 	  t2 = cross(n, t1);
 	}
 
-	// Map integer voxel position to atlas UV (nearest-neighbor center of texel)
+	// Map integer voxel position to atlas UV (center of texel)
 	vec2 voxelToUV(int ix, int iy, int iz) {
-	  float tileX = mod(float(iz), 16.0);
-	  float tileY = floor(float(iz) / 16.0);
+	  float tileX = mod(float(iz), ${ATLAS_TILES}.0);
+	  float tileY = floor(float(iz) / ${ATLAS_TILES}.0);
 	  float px = float(ix) + tileX * u_gridSize + 0.5;
 	  float py = float(iy) + tileY * u_gridSize + 0.5;
 	  return vec2(px / TEX_WIDTH, py / TEX_HEIGHT);
@@ -385,6 +339,14 @@
 	  return texture(u_state, voxelToUV(ix, iy, iz));
 	}
 
+	// Sample label at a clamped integer voxel position
+	int sampleLabelAt(int ix, int iy, int iz) {
+	  ix = clamp(ix, 0, int(u_gridSize) - 1);
+	  iy = clamp(iy, 0, int(u_gridSize) - 1);
+	  iz = clamp(iz, 0, int(u_gridSize) - 1);
+	  return int(round(texture(u_label, voxelToUV(ix, iy, iz)).r * 255.0));
+	}
+
 	// Trilinear interpolation of simulation state across the 8 surrounding voxels
 	vec4 sampleStateTrilinear(vec3 vf) {
 	  int x0 = int(floor(vf.x)), y0 = int(floor(vf.y)), z0 = int(floor(vf.z));
@@ -396,6 +358,15 @@
 	        mix(sampleStateAt(x0,   y0+1, z0+1), sampleStateAt(x0+1, y0+1, z0+1), wx), wy),
 	    wz
 	  );
+	}
+
+	// Chamber tint for a wall label (odd, non-zero)
+	vec3 tintOf(int label) {
+	  if (label == 1) return LV_TINT;
+	  if (label == 3) return RV_TINT;
+	  if (label == 5) return LA_TINT;
+	  if (label == 7) return RA_TINT;
+	  return IVS_TINT;
 	}
 
 	void main() {
@@ -414,45 +385,89 @@
 	    return;
 	  }
 
-	  // Label: nearest-neighbor so anatomical boundaries stay sharp
-	  int ix = int(round(vf.x)), iy = int(round(vf.y)), iz = int(round(vf.z));
-	  int label = int(round(texture(u_label, voxelToUV(ix, iy, iz)).r * 255.0));
+	  // Sample the 8 surrounding voxel labels for trilinear soft blending
+	  int x0 = int(floor(vf.x)), y0 = int(floor(vf.y)), z0 = int(floor(vf.z));
+	  float wx = vf.x - float(x0), wy = vf.y - float(y0), wz = vf.z - float(z0);
 
-	  if (label == 0) {
+	  int l000 = sampleLabelAt(x0,   y0,   z0);
+	  int l100 = sampleLabelAt(x0+1, y0,   z0);
+	  int l010 = sampleLabelAt(x0,   y0+1, z0);
+	  int l110 = sampleLabelAt(x0+1, y0+1, z0);
+	  int l001 = sampleLabelAt(x0,   y0,   z0+1);
+	  int l101 = sampleLabelAt(x0+1, y0,   z0+1);
+	  int l011 = sampleLabelAt(x0,   y0+1, z0+1);
+	  int l111 = sampleLabelAt(x0+1, y0+1, z0+1);
+
+	  // Trilinear corner weights
+	  float w000 = (1.0-wx)*(1.0-wy)*(1.0-wz);
+	  float w100 = wx*(1.0-wy)*(1.0-wz);
+	  float w010 = (1.0-wx)*wy*(1.0-wz);
+	  float w110 = wx*wy*(1.0-wz);
+	  float w001 = (1.0-wx)*(1.0-wy)*wz;
+	  float w101 = wx*(1.0-wy)*wz;
+	  float w011 = (1.0-wx)*wy*wz;
+	  float w111 = wx*wy*wz;
+
+	  // Soft inside fraction — fades alpha at the outer heart boundary
+	  float inside =
+	    (l000 != 0 ? w000 : 0.0) + (l100 != 0 ? w100 : 0.0) +
+	    (l010 != 0 ? w010 : 0.0) + (l110 != 0 ? w110 : 0.0) +
+	    (l001 != 0 ? w001 : 0.0) + (l101 != 0 ? w101 : 0.0) +
+	    (l011 != 0 ? w011 : 0.0) + (l111 != 0 ? w111 : 0.0);
+
+	  if (inside < 0.001) {
 	    fragColor = vec4(0.0, 0.0, 0.0, 0.0);
 	    return;
 	  }
 
-	  if (label % 2 == 0) {
-	    fragColor = vec4(CAVITY_COLOR, 0.95);
-	    return;
-	  }
+	  // Soft cavity fraction — fades color at the wall/cavity boundary
+	  float cavityFrac =
+	    ((l000 != 0 && l000 % 2 == 0) ? w000 : 0.0) +
+	    ((l100 != 0 && l100 % 2 == 0) ? w100 : 0.0) +
+	    ((l010 != 0 && l010 % 2 == 0) ? w010 : 0.0) +
+	    ((l110 != 0 && l110 % 2 == 0) ? w110 : 0.0) +
+	    ((l001 != 0 && l001 % 2 == 0) ? w001 : 0.0) +
+	    ((l101 != 0 && l101 % 2 == 0) ? w101 : 0.0) +
+	    ((l011 != 0 && l011 % 2 == 0) ? w011 : 0.0) +
+	    ((l111 != 0 && l111 % 2 == 0) ? w111 : 0.0);
+	  float wallFrac = inside - cavityFrac;
 
-	  vec3 tint;
-	  if (label == 1)      tint = LV_TINT;
-	  else if (label == 3) tint = RV_TINT;
-	  else if (label == 5) tint = LA_TINT;
-	  else if (label == 7) tint = RA_TINT;
-	  else                 tint = IVS_TINT;
+	  // Weighted tint from all wall-label corners
+	  vec3 tintSum = vec3(0.0);
+	  float tintWeight = 0.0;
+	  if (l000 != 0 && l000 % 2 != 0) { tintSum += w000 * tintOf(l000); tintWeight += w000; }
+	  if (l100 != 0 && l100 % 2 != 0) { tintSum += w100 * tintOf(l100); tintWeight += w100; }
+	  if (l010 != 0 && l010 % 2 != 0) { tintSum += w010 * tintOf(l010); tintWeight += w010; }
+	  if (l110 != 0 && l110 % 2 != 0) { tintSum += w110 * tintOf(l110); tintWeight += w110; }
+	  if (l001 != 0 && l001 % 2 != 0) { tintSum += w001 * tintOf(l001); tintWeight += w001; }
+	  if (l101 != 0 && l101 % 2 != 0) { tintSum += w101 * tintOf(l101); tintWeight += w101; }
+	  if (l011 != 0 && l011 % 2 != 0) { tintSum += w011 * tintOf(l011); tintWeight += w011; }
+	  if (l111 != 0 && l111 % 2 != 0) { tintSum += w111 * tintOf(l111); tintWeight += w111; }
+	  vec3 tint = tintWeight > 0.0 ? tintSum / tintWeight : IVS_TINT;
 
-	  // State: trilinear interpolation for smooth excitation wavefronts
+	  // Excitation state: trilinear interpolation for smooth wavefronts
 	  vec4 s = sampleStateTrilinear(vf);
 	  float exc = s.r;
 	  float rec = s.g;
 
-	  vec3 color;
+	  vec3 wallColor;
 	  if (exc < 0.05) {
-	    color = tint;
+	    wallColor = tint;
 	  } else if (exc > 0.5) {
 	    float t = (exc - 0.5) * 2.0;
-	    color = mix(vec3(0.8, 0.1, 0.0), vec3(1.0, 0.9, 0.3), t);
+	    wallColor = mix(vec3(0.8, 0.1, 0.0), vec3(1.0, 0.9, 0.3), t);
 	  } else {
 	    float t = exc * 2.0;
-	    color = mix(tint * 0.25, vec3(0.8, 0.1, 0.0), t);
+	    wallColor = mix(tint * 0.25, vec3(0.8, 0.1, 0.0), t);
 	  }
-	  color += vec3(0.05, 0.0, 0.1) * rec;
+	  wallColor += vec3(0.05, 0.0, 0.1) * rec;
 
-	  fragColor = vec4(color, 0.85);
+	  // Blend wall excitation color and cavity color, normalized by inside fraction
+	  vec3 color = (wallFrac * wallColor + cavityFrac * CAVITY_COLOR) / inside;
+
+	  // Alpha: soft at outer boundary, full opacity inside
+	  float alpha = inside * 0.85;
+	  fragColor = vec4(color, alpha);
 	}
 	`;
 
@@ -474,8 +489,8 @@
 	in vec2 v_texcoord;
 	out vec4 fragColor;
 
-	const float TEX_WIDTH = 4096.0;
-	const float TEX_HEIGHT = 4096.0;
+	const float TEX_WIDTH = ${ATLAS_SIZE}.0;
+	const float TEX_HEIGHT = ${ATLAS_SIZE}.0;
 
 	void main() {
 	  vec4 p = texture(u_positions, v_texcoord);
@@ -483,8 +498,8 @@
 	  int vy = int(p.g * 255.0 + 0.5);
 	  int vz = int(p.b * 255.0 + 0.5);
 
-	  float tileX = mod(float(vz), 16.0);
-	  float tileY = floor(float(vz) / 16.0);
+	  float tileX = mod(float(vz), ${ATLAS_TILES}.0);
+	  float tileY = floor(float(vz) / ${ATLAS_TILES}.0);
 	  float px = float(vx) + tileX * u_gridSize + 0.5;
 	  float py = float(vy) + tileY * u_gridSize + 0.5;
 	  vec4 s = texture(u_state, vec2(px / TEX_WIDTH, py / TEX_HEIGHT));
